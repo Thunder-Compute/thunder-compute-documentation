@@ -65,7 +65,13 @@
             "group": "Sandboxes",
             "pages": [
               "sandboxes/quickstart",
-              "sandboxes/python-sdk",
+              "sandboxes/client",
+              "sandboxes/images",
+              "sandboxes/sandbox",
+              "sandboxes/running-commands",
+              "sandboxes/network",
+              "sandboxes/filesystem",
+              "sandboxes/snapshots",
               "sandboxes/harbor",
               "sandboxes/pricing",
               "sandboxes/changelog"
@@ -137,7 +143,13 @@
             "group": "Sandboxes",
             "pages": [
               "sandboxes/quickstart",
-              "sandboxes/python-sdk",
+              "sandboxes/client",
+              "sandboxes/images",
+              "sandboxes/sandbox",
+              "sandboxes/running-commands",
+              "sandboxes/network",
+              "sandboxes/filesystem",
+              "sandboxes/snapshots",
               "sandboxes/harbor",
               "sandboxes/pricing",
               "sandboxes/changelog"
@@ -209,7 +221,13 @@
             "group": "Sandboxes",
             "pages": [
               "sandboxes/quickstart",
-              "sandboxes/python-sdk",
+              "sandboxes/client",
+              "sandboxes/images",
+              "sandboxes/sandbox",
+              "sandboxes/running-commands",
+              "sandboxes/network",
+              "sandboxes/filesystem",
+              "sandboxes/snapshots",
               "sandboxes/harbor",
               "sandboxes/pricing",
               "sandboxes/changelog"
@@ -281,7 +299,13 @@
             "group": "Sandboxes",
             "pages": [
               "sandboxes/quickstart",
-              "sandboxes/python-sdk",
+              "sandboxes/client",
+              "sandboxes/images",
+              "sandboxes/sandbox",
+              "sandboxes/running-commands",
+              "sandboxes/network",
+              "sandboxes/filesystem",
+              "sandboxes/snapshots",
               "sandboxes/harbor",
               "sandboxes/pricing",
               "sandboxes/changelog"
@@ -382,6 +406,7 @@
       "destination": "/mcp-server/:slug*"
     },
     { "source": "/sandboxes", "destination": "/sandboxes/quickstart" },
+    { "source": "/sandboxes/python-sdk", "destination": "/sandboxes/sandbox" },
     {
       "source": "/api-reference/auth/:slug*",
       "destination": "/api-reference/authentication/:slug*"

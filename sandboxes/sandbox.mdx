@@ -1,0 +1,317 @@
+---
+title: "Sandbox"
+description: "Create sandboxes, size them, bound their lifetime, and find them again from any process."
+---
+
+A `Sandbox` is a handle on one sandbox. The sandbox lives in Thunder, not in your process: any number of handles, in any number of processes, can address it by its ID, and a handle holds nothing a fresh one can't fetch again.
+
+## Creating a sandbox
+
+<CodeGroup>
+```python Python
+import thunder_sandbox as thunder
+
+sandbox = thunder.Sandbox.create(
+    image=thunder.Image.from_registry("python:3.12-slim"),
+    name="eval-run-42",
+    env={"RUN_ID": "42"},
+    cpu=8,
+    memory_gib=32,
+    storage_gib=100,
+    timeout_sec=3600,
+)
+print(sandbox.id, sandbox.status)
+sandbox.wait_until_ready()
+print(sandbox.status)  # SandboxStatus.READY
+sandbox.terminate()
+```
+
+```python Python (async)
+import asyncio
+
+import thunder_sandbox as thunder
+
+
+async def main() -> None:
+    sandbox = await thunder.Sandbox.create_async(
+        image=thunder.Image.from_registry("python:3.12-slim"),
+        name="eval-run-42",
+        env={"RUN_ID": "42"},
+        cpu=8,
+        memory_gib=32,
+        storage_gib=100,
+        timeout_sec=3600,
+    )
+    print(sandbox.id, sandbox.status)
+    await sandbox.wait_until_ready_async()
+    print(sandbox.status)  # SandboxStatus.READY
+    await sandbox.terminate_async()
+
+
+asyncio.run(main())
+```
+</CodeGroup>
+
+`create` returns once Thunder has accepted the sandbox, which may still be starting. Call `wait_until_ready` before the first command or file operation: it waits up to 5 minutes by default, and `timeout_sec=None` waits as long as it takes. It raises `SandboxTimeoutError` if the time runs out, and `SandboxFailedError` if the sandbox fails or stops instead. A sandbox [started from a snapshot](/sandboxes/snapshots#starting-sandboxes-from-a-snapshot) waits longer, while its disk is restored. If anything fails after Thunder accepted the sandbox, including your code cancelling the call, `create` stops the sandbox before raising, so a failed create doesn't leave one running.
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `image` | Thunder's base Ubuntu image | An [`Image`](/sandboxes/images): a registry image, a Dockerfile, or a [snapshot](/sandboxes/snapshots). |
+| `entrypoint`, `cmd`, `workdir`, `restart` | The image's | The [image's command](/sandboxes/images#the-images-command), overridden for this sandbox. |
+| `name` | The sandbox's ID | A label, unique among the organization's live sandboxes. |
+| `env` | None | Environment variables, on top of the image's `ENV`, for the image's command and every `exec`. |
+| `timeout_sec` | `300` | The sandbox's lifetime, in whole seconds. `None` for no limit. |
+| `cpu`, `memory_gib`, `storage_gib` | `4`, `32`, `50` | Whole vCPUs, GiB of memory, GiB of disk. |
+| `gpu_type`, `gpu_count` | `GPUType.NONE`, `0` | GPUs. A GPU type needs a count of 1, 2, 4, or 8. |
+| `timing_sensitive` | `False` | Run on [dedicated hardware](#timing-sensitive-sandboxes). |
+| `queue` | `False` | [Wait for capacity](#queueing) instead of failing. |
+| `block_network`, `outbound_cidr_allowlist`, `outbound_domain_allowlist` | Open | The [outbound network policy](/sandboxes/network). |
+| `workspace` | `TNR_WORKSPACE`, else `main` | A workspace name or `ws-` ID. |
+| `client` | `Client.default()` | The [client](/sandboxes/client) to use. |
+
+## Resources
+
+Thunder's resource catalog sets which sizes exist. A size outside it raises `InvalidRequestError`, and the message gives the allowed range. GPU types are in `GPUType`: `A6000`, `A100`, `A100XL` and `H100`.
+
+<CodeGroup>
+```python Python
+import thunder_sandbox as thunder
+
+sandbox = thunder.Sandbox.create(
+    image=thunder.Image.from_registry("nvidia/cuda:12.4.1-base-ubuntu22.04"),
+    gpu_type=thunder.GPUType.H100,
+    gpu_count=2,
+    cpu=16,
+    memory_gib=128,
+    timeout_sec=1800,
+)
+print(sandbox.info.resources)
+print(f"${sandbox.get_price_per_second() * 3600:.2f}/hour")
+sandbox.terminate()
+```
+
+```python Python (async)
+import asyncio
+
+import thunder_sandbox as thunder
+
+
+async def main() -> None:
+    sandbox = await thunder.Sandbox.create_async(
+        image=thunder.Image.from_registry("nvidia/cuda:12.4.1-base-ubuntu22.04"),
+        gpu_type=thunder.GPUType.H100,
+        gpu_count=2,
+        cpu=16,
+        memory_gib=128,
+        timeout_sec=1800,
+    )
+    print(sandbox.info.resources)
+    print(f"${await sandbox.get_price_per_second_async() * 3600:.2f}/hour")
+    await sandbox.terminate_async()
+
+
+asyncio.run(main())
+```
+</CodeGroup>
+
+## Lifetime
+
+A sandbox runs until you call `terminate()` or its `timeout_sec` runs out, whichever comes first. The lifetime counts from when the sandbox becomes ready, so time spent starting or in the queue doesn't use it up. Thunder enforces it, so it holds even if your process crashes; leave it set unless something else is sure to terminate the sandbox. `sandbox.info.expires_at` says when it ends.
+
+Terminating a sandbox destroys it and its files. The sandbox's status moves through these values:
+
+| `SandboxStatus` | Meaning |
+| --- | --- |
+| `CREATED` | Accepted; queued or starting. |
+| `READY` | Running. Commands, files and network updates work. |
+| `FINISHED` | Stopped, by `terminate()` or its lifetime. |
+| `FAILED` | Couldn't start or stopped on its own. `sandbox.info.failure` says why. |
+
+A handle's `status`, `queued`, and `info` are as last read from the API. `refresh()` reads them again. `poll()` refreshes and returns `None` while the sandbox is live, `0` once it has finished, and `1` if it failed. `wait()` blocks until it stops and returns the same codes.
+
+`sandbox.info` is a `SandboxInfo` with the rest: `resources`, `network_policy`, `timing_sensitive`, the command's `entrypoint`, `cmd`, `workdir` and `restart`, and timezone-aware timestamps (`created_at`, `ready_at`, `stopped_at`, `expires_at`), each `None` until it happens.
+
+## Finding sandboxes
+
+Everything about a sandbox lives in Thunder, so another process, or another machine with access to the workspace, can pick it up by ID and carry on: run commands, read files, reattach to [processes](/sandboxes/running-commands#reattaching), or terminate it.
+
+<CodeGroup>
+```python Python
+import thunder_sandbox as thunder
+
+sandbox = thunder.Sandbox.from_id("sbx-0123456789abcdef")
+print(sandbox.status, sandbox.name)
+
+same = thunder.Sandbox.from_name("eval-run-42")
+
+for live in thunder.Sandbox.list():  # created or ready, newest first
+    print(live.id, live.name, live.status)
+
+failed = list(thunder.Sandbox.list(status=thunder.SandboxStatus.FAILED))
+```
+
+```python Python (async)
+import asyncio
+
+import thunder_sandbox as thunder
+
+
+async def main() -> None:
+    sandbox = await thunder.Sandbox.from_id_async("sbx-0123456789abcdef")
+    print(sandbox.status, sandbox.name)
+
+    same = await thunder.Sandbox.from_name_async("eval-run-42")
+
+    async for live in thunder.Sandbox.list_async():  # created or ready, newest first
+        print(live.id, live.name, live.status)
+
+    failed = [s async for s in thunder.Sandbox.list_async(status=thunder.SandboxStatus.FAILED)]
+
+
+asyncio.run(main())
+```
+</CodeGroup>
+
+`from_id` finds a sandbox in any workspace you can access. `from_name` and `list` look in one workspace: `workspace`, else `TNR_WORKSPACE`, else `main`. `list` takes `status="active"` (the default), `"all"`, or one `SandboxStatus`, and fetches 100 at a time as your loop reaches them.
+
+Store IDs, not names. A name is a label: it is unique only among live sandboxes, and is released when the sandbox stops, so a name can later belong to a different sandbox.
+
+A name is still useful to make creation safe to retry. If a `create` is interrupted and you can't tell whether Thunder accepted it, look the name up:
+
+<CodeGroup>
+```python Python
+import thunder_sandbox as thunder
+
+run_name = "eval-run-42"
+try:
+    sandbox = thunder.Sandbox.create(name=run_name, timeout_sec=900)
+except thunder.ConnectionError:
+    sandbox = thunder.Sandbox.from_name(run_name)
+```
+
+```python Python (async)
+import asyncio
+
+import thunder_sandbox as thunder
+
+
+async def main() -> None:
+    run_name = "eval-run-42"
+    try:
+        sandbox = await thunder.Sandbox.create_async(name=run_name, timeout_sec=900)
+    except thunder.ConnectionError:
+        sandbox = await thunder.Sandbox.from_name_async(run_name)
+
+
+asyncio.run(main())
+```
+</CodeGroup>
+
+## Queueing
+
+By default, a sandbox that doesn't fit in Thunder's free capacity raises `CapacityError`. With `queue=True`, it waits in Thunder's queue instead, with no time limit, and a new image build is admitted without a capacity check. `create` returns while the sandbox is queued; `sandbox.queued` says whether it still is.
+
+<CodeGroup>
+```python Python
+import thunder_sandbox as thunder
+
+sandbox = thunder.Sandbox.create(
+    gpu_type=thunder.GPUType.H100,
+    gpu_count=8,
+    queue=True,
+    timeout_sec=3600,
+)
+try:
+    print("queued:", sandbox.queued)
+    sandbox.wait_until_ready(timeout_sec=None)
+    print(sandbox.exec("nvidia-smi", "-L").stdout.read())
+finally:
+    sandbox.terminate()  # also cancels it while queued
+```
+
+```python Python (async)
+import asyncio
+
+import thunder_sandbox as thunder
+
+
+async def main() -> None:
+    sandbox = await thunder.Sandbox.create_async(
+        gpu_type=thunder.GPUType.H100,
+        gpu_count=8,
+        queue=True,
+        timeout_sec=3600,
+    )
+    try:
+        print("queued:", sandbox.queued)
+        await sandbox.wait_until_ready_async(timeout_sec=None)
+        process = await sandbox.exec_async("nvidia-smi", "-L")
+        print(await process.stdout.read_async())
+    finally:
+        await sandbox.terminate_async()  # also cancels it while queued
+
+
+asyncio.run(main())
+```
+</CodeGroup>
+
+A queued sandbox can wait for a long time, so wait for it with `timeout_sec=None`, as above.
+
+## Timing-sensitive sandboxes
+
+A regular sandbox is a microVM with virtualized GPUs. With `timing_sensitive=True`, the image runs as a gVisor container on dedicated hardware instead, with its GPUs passed through, so kernel timings match bare metal from run to run. Use it to benchmark GPU code at the level of individual CUDA calls. Most workloads don't need it.
+
+<CodeGroup>
+```python Python
+import thunder_sandbox as thunder
+
+sandbox = thunder.Sandbox.create(
+    image=thunder.Image.from_dockerfile("./bench"),
+    gpu_type=thunder.GPUType.H100,
+    gpu_count=1,
+    timing_sensitive=True,
+    timeout_sec=1800,
+)
+```
+
+```python Python (async)
+import asyncio
+
+import thunder_sandbox as thunder
+
+
+async def main() -> None:
+    sandbox = await thunder.Sandbox.create_async(
+        image=thunder.Image.from_dockerfile("./bench"),
+        gpu_type=thunder.GPUType.H100,
+        gpu_count=1,
+        timing_sensitive=True,
+        timeout_sec=1800,
+    )
+
+
+asyncio.run(main())
+```
+</CodeGroup>
+
+What differs from a regular sandbox:
+
+- It needs an `image`, and runs any image: there is no systemd and no boot.
+- It can't run Docker, so no Docker Compose either.
+- Every resource is billed at 1.5 times the standard [sandbox rates](https://www.thundercompute.com/pricing#sandboxes).
+
+Commands, files, network policies, tunnels, SSH, lifetimes, and queueing work the same in both. `sandbox.info.timing_sensitive` says which kind a sandbox is.
+
+## Sandboxes from before SDK 1.0
+
+Sandboxes created by an SDK before 1.0 keep working from 1.0, but the SDK reaches them over SSH, so some options are unavailable. They raise `UnsupportedFeatureError` before anything runs:
+
+- `exec`'s `stdin` (except in a terminal), `timeout_sec`, and a `umask` or `grace_period_sec` other than the default. See [Running commands](/sandboxes/running-commands#running-a-command).
+- `upload`'s `user` and `group`: uploads belong to root. See [Ownership](/sandboxes/filesystem#ownership).
+- [Tunnels](/sandboxes/network#tunnels-to-a-port) and [SSH credentials](/sandboxes/network#ssh).
+
+A [terminal](/sandboxes/running-commands#terminals) process on one ends with the connection that started it, finished processes' output is removed sooner (see [Retaining output](/sandboxes/running-commands#retaining-output)), and [transfers](/sandboxes/filesystem#progress) report only their phase, not byte counts.
+
+## Connecting with SSH
+
+The SDK runs commands and moves files for you, but you can also log in with your own `ssh`, through a [tunnel](/sandboxes/network#tunnels-to-a-port) to the sandbox's port 22. `sandbox.network.ssh_credential()` returns the key and certificate to use, and `python -m thunder_sandbox.tunnel` is the `ProxyCommand`. See [SSH](/sandboxes/network#ssh).

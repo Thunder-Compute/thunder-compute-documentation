@@ -9,8 +9,47 @@ thunder-sandbox SDK releases, newest first. Entries marked **Breaking** may need
 To stay on a known version, pin the SDK:
 
 ```bash
-pip install "thunder-sandbox==0.8.2"
+pip install "thunder-sandbox==1.0.0"
 ```
+
+<Update label="December 2, 2026" description="SDK 1.0.0" tags={["SDK", "Breaking"]}>
+  **A restructured SDK.** Sandboxes created with 1.0 boot their image as a VM with its own systemd. Every method that does I/O has a blocking form and an `_async` form, and the docs show both: start with the [quickstart](/sandboxes/quickstart).
+
+  - `sandbox.network` reads the outbound policy and replaces it live. Allowlists take IPv6 ranges too. See [Network](/sandboxes/network).
+  - `sandbox.network.connect(port)` opens a `Tunnel`, a TCP connection to any port in the sandbox through Thunder, without exposing the port. It rides out network failures of up to about four and a half minutes. See [Tunnels](/sandboxes/network#tunnels-to-a-port).
+  - `sandbox.network.ssh_credential()` returns an `SSHCredential` for your own `ssh`, and `python -m thunder_sandbox.tunnel` is its `ProxyCommand`. See [SSH](/sandboxes/network#ssh).
+  - `sandbox.filesystem.start_upload` and `start_download` copy in the background and return a `Transfer`: `wait()` waits for it, and `progress` reports a `TransferPhase` and byte counts. `upload` and `download` return once the copy has finished. See [Background transfers](/sandboxes/filesystem#background-transfers).
+  - `sandbox.filesystem.snapshot()` snapshots a running sandbox's filesystem, `Snapshot` follows it, and `Image.from_snapshot` starts new sandboxes from it. See [Snapshots](/sandboxes/snapshots).
+  - `exec` gains `group` and `Process.resize`. On sandboxes created with 1.0, it also gains `stdin=True`, `umask`, and `grace_period_sec`, its `timeout_sec` is enforced in the sandbox, and terminal processes survive lost connections. `get_process` reattaches from any client. See [Running commands](/sandboxes/running-commands).
+  - On sandboxes created with 1.0, `upload` takes a `user` and `group` to own what it writes. See [Filesystem](/sandboxes/filesystem#ownership).
+  - `Sandbox.create` overrides the image's `entrypoint`, `cmd`, and `workdir`, and takes a `restart` policy. `get_command` reads the image's command. See [Images](/sandboxes/images).
+  - Out-of-range resources name the allowed range in the error.
+
+  **Breaking:**
+
+  | 0.x | 1.0 |
+  | --- | --- |
+  | `client.create_sandbox(...)` | `Sandbox.create(..., client=client)` |
+  | `client.get_sandbox(id)`, `client.get_sandbox_by_name(name)` | `Sandbox.from_id(id)`, `Sandbox.from_name(name)` |
+  | `client.list_sandboxes()` | `Sandbox.list()` |
+  | `memory=`, `storage=` | `memory_gib=`, `storage_gib=` |
+  | `timeout=` (everywhere) | `timeout_sec=` |
+  | `sandbox.upload(...)`, `sandbox.download(...)` | `sandbox.filesystem.upload(...)`, `sandbox.filesystem.download(...)`, which copy as `docker cp` does and return the path the copy was put at. |
+  | `upload(..., recursive=True)` | Removed: directories are copied whole. |
+  | `sandbox.update_network_policy(...)` | `sandbox.network.update_policy(...)` |
+  | `client.resolve_image(...)` | Removed: `Sandbox.create` resolves the image. |
+  | Command arguments to `Sandbox.create` | Removed: call `wait_until_ready`, then `exec`. |
+  | `sandbox.ssh`, `sandbox.ssh_command`, `sandbox.info.ssh`, `SSHConnection`, `SSHProxyJump` | Removed: `sandbox.network.ssh_credential()` with `ProxyCommand="python -m thunder_sandbox.tunnel <sandbox_id> 22"`. See [SSH](/sandboxes/network#ssh). |
+
+  - `env` values must be strings; `None` is refused rather than skipped.
+  - `exec`'s `workdir` must be absolute; a relative one raises `InvalidRequestError`, except on a sandbox without an image, where it still starts from the SSH user's home.
+  - A relative sandbox path in `upload` or `download` starts from `/`.
+  - The SDK needs `protobuf>=5.27.2` and `grpcio>=1.66.2`.
+
+  - On a sandbox [created by an SDK before 1.0](/sandboxes/sandbox#sandboxes-from-before-sdk-10), `exec`'s `timeout_sec` raises `UnsupportedFeatureError`, and so do `stdin=True`, a non-default `umask` or `grace_period_sec`, and `upload`'s `user` and `group`, `network.connect` and `ssh_credential`. Bound a wait with `wait(timeout_sec=...)` and call `terminate()`.
+
+  Sandboxes created by SDKs before 1.0 keep working from 1.0, over SSH as before.
+</Update>
 
 <Update label="November 10, 2026" description="SDK 0.8.2" tags={["SDK", "Breaking"]}>
   **Per-second pricing and lifecycle timestamps**

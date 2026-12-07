@@ -1,0 +1,267 @@
+---
+title: "Network"
+description: "Control what a sandbox can reach, open tunnels to its ports, and log in with SSH."
+---
+
+`sandbox.network` covers both directions. A sandbox's outbound policy decides which internet destinations it can reach: set it when you create the sandbox and replace it whenever you like while it runs. In the other direction, [tunnels](#tunnels-to-a-port) connect your code to any TCP port in the sandbox, and [SSH](#ssh) logs in through one.
+
+Whatever the policy, a sandbox can't reach private networks, cloud metadata services, or other sandboxes.
+
+## Policies
+
+There are three kinds of policy, described by `InternetAccess`:
+
+| Policy | How to ask for it | Outbound traffic |
+| --- | --- | --- |
+| `OPEN` (default) | Pass none of the options below. | Any public address. |
+| `CLOSED` | `block_network=True` | None. |
+| `RESTRICTED` | `outbound_cidr_allowlist` and/or `outbound_domain_allowlist` | Only what the lists allow. |
+
+`create` and `network.update_policy` take the same three options:
+
+- `block_network=True` blocks all outbound traffic. It can't be combined with an allowlist.
+- `outbound_cidr_allowlist` takes IPv4 or IPv6 address ranges in CIDR form, such as `"203.0.113.0/24"`, `"1.1.1.1/32"` or `"2001:db8::/32"`.
+- `outbound_domain_allowlist` takes host names: `"example.com"` matches that name only, `"*.example.com"` matches its subdomains, and `"*"` matches any name.
+
+Once you pass either allowlist, the sandbox reaches only what the lists allow, and a list you leave out allows nothing of its kind. The lists add together: a connection is allowed if either list allows it.
+
+<CodeGroup>
+```python Python
+import thunder_sandbox as thunder
+
+closed = thunder.Sandbox.create(block_network=True, timeout_sec=300)
+
+restricted = thunder.Sandbox.create(
+    outbound_domain_allowlist=["pypi.org", "files.pythonhosted.org"],
+    outbound_cidr_allowlist=["1.1.1.0/24"],
+    timeout_sec=300,
+)
+print(restricted.network.policy)
+
+closed.terminate()
+restricted.terminate()
+```
+
+```python Python (async)
+import asyncio
+
+import thunder_sandbox as thunder
+
+
+async def main() -> None:
+    closed = await thunder.Sandbox.create_async(block_network=True, timeout_sec=300)
+
+    restricted = await thunder.Sandbox.create_async(
+        outbound_domain_allowlist=["pypi.org", "files.pythonhosted.org"],
+        outbound_cidr_allowlist=["1.1.1.0/24"],
+        timeout_sec=300,
+    )
+    print(restricted.network.policy)
+
+    await closed.terminate_async()
+    await restricted.terminate_async()
+
+
+asyncio.run(main())
+```
+</CodeGroup>
+
+## How domains are matched
+
+A domain allowlist is enforced on TLS connections, by the server name the client sends when it connects (SNI), on any port. A name outside the allowlist doesn't resolve in DNS, and a TLS connection naming it is refused.
+
+Plain HTTP carries no server name, so a domain allowlist doesn't let it through, even to an allowed domain. For a plain-HTTP host, such as an `apt` mirror, allow its addresses with `outbound_cidr_allowlist`.
+
+To leave one kind open, pass its open value: `outbound_domain_allowlist=["*"]` allows TLS to any name, and `outbound_cidr_allowlist=["0.0.0.0/0"]` allows every public address, which makes any domain allowlist beside it moot.
+
+## Changing the policy while a sandbox runs
+
+`network.update_policy` replaces the whole policy, not just the part you pass, and returns once the sandbox enforces the new one.
+
+A common pattern is to open the network for setup, then close it before running untrusted code:
+
+<CodeGroup>
+```python Python
+import thunder_sandbox as thunder
+
+sandbox = thunder.Sandbox.create(
+    image=thunder.Image.from_registry("python:3.12-slim"),
+    timeout_sec=900,
+)
+try:
+    sandbox.wait_until_ready()
+    sandbox.exec("pip", "install", "--quiet", "requests").wait()
+
+    sandbox.network.update_policy(block_network=True)
+    print(sandbox.network.policy.internet_access)  # InternetAccess.CLOSED
+
+    probe = sandbox.exec("python3", "-c", "import requests; requests.get('https://example.com', timeout=5)")
+    print("blocked:", probe.wait() != 0)
+
+    sandbox.network.update_policy()  # open again
+finally:
+    sandbox.terminate()
+```
+
+```python Python (async)
+import asyncio
+
+import thunder_sandbox as thunder
+
+
+async def main() -> None:
+    sandbox = await thunder.Sandbox.create_async(
+        image=thunder.Image.from_registry("python:3.12-slim"),
+        timeout_sec=900,
+    )
+    try:
+        await sandbox.wait_until_ready_async()
+        install = await sandbox.exec_async("pip", "install", "--quiet", "requests")
+        await install.wait_async()
+
+        await sandbox.network.update_policy_async(block_network=True)
+        print(sandbox.network.policy.internet_access)  # InternetAccess.CLOSED
+
+        probe = await sandbox.exec_async(
+            "python3", "-c", "import requests; requests.get('https://example.com', timeout=5)"
+        )
+        print("blocked:", await probe.wait_async() != 0)
+
+        await sandbox.network.update_policy_async()  # open again
+    finally:
+        await sandbox.terminate_async()
+
+
+asyncio.run(main())
+```
+</CodeGroup>
+
+`update_policy` needs a running sandbox: one that is still starting, or has stopped, raises `ConflictError` with code `sandbox_not_ready`. If another update replaces yours before it takes effect, yours raises `ConflictError` with code `sandbox_update_conflict`. `timeout_sec` (default 300) bounds the wait for enforcement; a timeout doesn't undo an update Thunder accepted.
+
+## Reading the policy
+
+`sandbox.network.policy` is a `NetworkPolicy` with `internet_access`, `outbound_cidr_allowlist` and `outbound_domain_allowlist`. It is the policy as last read: `update_policy` and `sandbox.refresh()` read it again.
+
+Thunder stores a policy in a normal form, so what you read back can differ from what you passed: address ranges are reduced to their network address (`10.1.2.3/8` becomes `10.0.0.0/8`, and `2001:db8::1/32` becomes `2001:db8::/32`), domains are lowercased without a trailing dot, duplicates are dropped, and each list is sorted. An entry that isn't a valid range or domain raises `InvalidRequestError` before anything is sent. Every address range needs a prefix length in plain decimal: write `1.1.1.1/32`, not `1.1.1.1` or `1.1.1.0/255.255.255.0`.
+
+## Tunnels to a port
+
+`sandbox.network.connect(port)` opens a TCP connection to `port` in the sandbox, through Thunder's gateways. The port doesn't need to be exposed: use it to talk to a server, database, or debugger running in the sandbox. It returns a `Tunnel` once the sandbox has connected to the port.
+
+The example assumes a web server listening on port 8000 in the sandbox, such as one started with `entrypoint=["python3", "-m", "http.server", "8000"]`:
+
+<CodeGroup>
+```python Python
+with sandbox.network.connect(8000) as tunnel:
+    tunnel.write(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")
+    tunnel.write_eof()  # done sending; the server can still answer
+    response = tunnel.read()  # everything, until the server closes
+print(response.split(b"\r\n", 1)[0])  # b'HTTP/1.0 200 OK'
+```
+
+```python Python (async)
+async with await sandbox.network.connect_async(8000) as tunnel:
+    await tunnel.write_async(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")
+    await tunnel.write_eof_async()  # done sending; the server can still answer
+    response = await tunnel.read_async()  # everything, until the server closes
+print(response.split(b"\r\n", 1)[0])  # b'HTTP/1.0 200 OK'
+```
+</CodeGroup>
+
+A `Tunnel` carries bytes both ways:
+
+| Method | Does |
+| --- | --- |
+| `read(n=-1)` | Returns up to `n` bytes, waiting only until some arrive. With `n` negative (the default), returns everything until the sandbox's side closes. Returns `b""` once that side has closed and everything before was read. |
+| `readline()` | Returns one line including its newline, or `b""` once the sandbox's side has closed and everything before was read. |
+| `write(data)` | Sends `data`. Returns once it is queued, which waits while 4 MiB written earlier hasn't reached the sandbox's side. |
+| `write_eof()` | Closes your side for writing, once what was written is sent. The sandbox's side still reads to the end and can keep writing. |
+| `wait_closed(timeout_sec=None)` | Waits until the tunnel ends, which needs both sides to close for writing (see below). `timeout_sec` limits only this wait: on expiry it raises `SandboxTimeoutError`. |
+| `close()` | Ends the tunnel now, resetting the connection in the sandbox and discarding anything not yet delivered. |
+
+Each has an `_async` form. `tunnel.id`, `tunnel.port` and `tunnel.closed` describe it.
+
+Finish with a tunnel by closing it: call `close()`, or use it as a context manager (`with`, or `async with` in async code), which closes it on exit. When the sandbox's side closes, `read()` returns what is left and then `b""`, but the tunnel doesn't end until your side also calls `write_eof()` or `close()`; `wait_closed()` on its own waits until then. A tunnel ends cleanly once both sides have closed for writing and everything was read.
+
+A tunnel holds up to 4 MiB in each direction that the other side hasn't taken yet: `write` waits while that much is outstanding, and the sandbox's side waits until you read. Use one reader and one writer at a time.
+
+### When the connection fails
+
+A tunnel survives the network between your machine and the sandbox failing for up to about four and a half minutes: what was sent is sent again, and every byte arrives once, in order. After that, or if the sandbox restarts, the tunnel is lost: reads (after everything that arrived) and writes raise `ConnectionError`, and `wait_closed` raises it too.
+
+| Error | Raised when |
+| --- | --- |
+| `InvalidRequestError` | `port` isn't an integer from 1 to 65535. |
+| `ConnectionError` | Nothing listens on the port (after about 10 seconds), or the tunnel was lost. |
+| `CapacityError` | The sandbox already has 256 tunnels open. |
+| `UnsupportedFeatureError` | The sandbox was [created by an SDK before 1.0](/sandboxes/sandbox#sandboxes-from-before-sdk-10). |
+| `ValueError` | A read or write after `close()`, or a write after `write_eof()`. |
+
+## SSH
+
+You can log in to a sandbox with your own `ssh` (OpenSSH), through a tunnel to its port 22. `sandbox.network.ssh_credential()` returns an `SSHCredential` with the files `ssh` needs, and `python -m thunder_sandbox.tunnel` is the `ProxyCommand` that carries the connection:
+
+```bash
+ssh -i {cred.identity_file} -o CertificateFile={cred.certificate_file} \
+    -o IdentitiesOnly=yes \
+    -o ProxyCommand="python -m thunder_sandbox.tunnel {sandbox.id} 22" \
+    -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null \
+    {cred.user}@{sandbox.id}
+```
+
+From Python:
+
+<CodeGroup>
+```python Python
+import subprocess
+
+cred = sandbox.network.ssh_credential()
+subprocess.run(
+    [
+        "ssh",
+        "-i", str(cred.identity_file),
+        "-o", f"CertificateFile={cred.certificate_file}",
+        "-o", "IdentitiesOnly=yes",
+        "-o", f"ProxyCommand=python -m thunder_sandbox.tunnel {sandbox.id} 22",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "UserKnownHostsFile=/dev/null",
+        f"{cred.user}@{sandbox.id}",
+        "uptime",
+    ],
+    check=True,
+)
+```
+
+```python Python (async)
+import asyncio
+
+cred = await sandbox.network.ssh_credential_async()
+ssh = await asyncio.create_subprocess_exec(
+    "ssh",
+    "-i", str(cred.identity_file),
+    "-o", f"CertificateFile={cred.certificate_file}",
+    "-o", "IdentitiesOnly=yes",
+    "-o", f"ProxyCommand=python -m thunder_sandbox.tunnel {sandbox.id} 22",
+    "-o", "StrictHostKeyChecking=accept-new",
+    "-o", "UserKnownHostsFile=/dev/null",
+    f"{cred.user}@{sandbox.id}",
+    "uptime",
+)
+print("exit code:", await ssh.wait())
+```
+</CodeGroup>
+
+| `SSHCredential` field | Meaning |
+| --- | --- |
+| `identity_file` | The private key: this machine's, the same on every call. |
+| `certificate_file` | A certificate that authorizes the key for every sandbox in the sandbox's workspace. It differs by workspace, so pass both files. |
+| `user` | The account to log in as. |
+| `expires_at` | When the certificate expires, timezone-aware. |
+
+The key is kept under the SDK's root directory (`TNR_HOME`, default `~/.thunder`) and never sent anywhere. Calling `ssh_credential()` again renews the certificate once it has less than 15 minutes left, so call it before each new session. An expired certificate ends no session already logged in; it only refuses new ones.
+
+`python -m thunder_sandbox.tunnel SANDBOX_ID PORT` relays its stdin and stdout to a TCP port in the sandbox, so it works as a `ProxyCommand` for `ssh`, and for anything else that speaks through a command's stdin and stdout. Run it with a Python that has the SDK installed. It is a process of its own, so it doesn't use your program's client: it authenticates as the Thunder CLI does, with `TNR_API_TOKEN` if set, else the credentials `tnr login` saved (under `TNR_HOME`, if set). It exits 0 once the sandbox's side closes, and 1, saying why on stderr, if the tunnel can't be opened or is lost.
+
+Sessions can run commands and interactive shells, and `scp` and `sftp` work with the same options. Port forwarding (`ssh -L`, `-R`, `-D`) is refused: to reach a port in the sandbox, open a [tunnel](#tunnels-to-a-port) with `network.connect` instead.
+
+Like any tunnel, SSH needs a sandbox created with SDK 1.0 or later: `ssh_credential` raises `UnsupportedFeatureError` for an older one. It raises `OSError` if the credential files can't be written.
