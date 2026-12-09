@@ -72,7 +72,7 @@ print(path)  # input-copy.csv
 - Missing parent directories are created. In the sandbox they get mode `0o755`.
 - A copied directory merges into an existing one: files with the same name are replaced, and everything else is kept.
 - A directory never replaces a file, nor a file a directory. Such a conflict fails the copy before anything changes.
-- Nothing changes at the destination until the whole source has arrived, so a failed or cancelled copy leaves nothing half-written.
+- Nothing changes at the destination until the whole source has arrived, so a copy that fails or is cancelled in transit leaves nothing half-written. A directory merged into an existing one is put in place entry by entry, so a failure at that last step, such as a full disk, can leave it partly merged.
 
 A relative sandbox path starts from `/`, not from the image's `WORKDIR`, and `~` isn't expanded: `~/x` means `/~/x`. Local paths are relative to your program's working directory.
 
@@ -93,11 +93,10 @@ model.wait()
 ```
 
 ```python Python (async)
-import asyncio
-
 inputs = await sandbox.filesystem.start_upload_async("./inputs", "/data/inputs")
 model = await sandbox.filesystem.start_upload_async("./model.bin", "/models/model.bin")
-await asyncio.gather(inputs.wait_async(), model.wait_async())
+await inputs.wait_async()
+await model.wait_async()
 ```
 </CodeGroup>
 
@@ -109,8 +108,6 @@ The `timeout_sec` given to `start_upload` or `start_download` bounds the transfe
 
 <CodeGroup>
 ```python Python
-import thunder_sandbox as thunder
-
 transfer = sandbox.filesystem.start_upload("./dataset", "/data/dataset", timeout_sec=3600)
 try:
     transfer.wait(timeout_sec=60)
@@ -120,8 +117,6 @@ except thunder.SandboxTimeoutError:
 ```
 
 ```python Python (async)
-import thunder_sandbox as thunder
-
 transfer = await sandbox.filesystem.start_upload_async("./dataset", "/data/dataset", timeout_sec=3600)
 try:
     await transfer.wait_async(timeout_sec=60)
@@ -141,7 +136,7 @@ except thunder.SandboxTimeoutError:
 | `bytes_done` | Bytes sent (upload) or received (download) so far. |
 | `bytes_total` | The transfer's total, or `None` until it is known. An upload knows it once the source is packed; a download learns it partway through. |
 
-The byte counts are of the transfer as sent, which packs the files with a little overhead, so they come out somewhat above the files' own sizes. `bytes_done` never goes backwards when a lost connection is resumed: it holds until the transfer passes where it had got to. If the sandbox has to start a download over, both counts start over with it. On a sandbox [created by an SDK before 1.0](/sandboxes/sandbox#sandboxes-from-before-sdk-10), both counts are `None` and only the phase is reported.
+The byte counts are of the transfer as sent, which packs the files with a little overhead, so they come out somewhat above the files' own sizes. `bytes_done` never goes backwards when a lost connection is resumed: it holds until the transfer passes where it had got to. If the sandbox has to start a download over, both counts start over with it.
 
 | `TransferPhase` | Meaning |
 | --- | --- |
@@ -151,44 +146,36 @@ The byte counts are of the transfer as sent, which packs the files with a little
 | `DONE` | In place. |
 | `FAILED` | It failed, and nothing was put in place. `wait()` raises why. |
 
+To report progress until the transfer ends, wait for it a second at a time:
+
 <CodeGroup>
 ```python Python
-import time
-
-import thunder_sandbox as thunder
-
 transfer = sandbox.filesystem.start_upload("./dataset", "/data/dataset")
-while transfer.progress.phase not in (thunder.TransferPhase.DONE, thunder.TransferPhase.FAILED):
-    progress = transfer.progress
-    if progress.bytes_total:
-        print(f"{progress.phase.value}: {progress.bytes_done / progress.bytes_total:.0%}")
-    else:
-        print(progress.phase.value)
-    time.sleep(1)
-print("uploaded to", transfer.wait())  # raises if it failed
+while True:
+    try:
+        print("uploaded to", transfer.wait(timeout_sec=1))  # raises if it failed
+        break
+    except thunder.SandboxTimeoutError:
+        progress = transfer.progress
+        print(f"{progress.phase.value}: {progress.bytes_done} of {progress.bytes_total or '?'} bytes")
 ```
 
 ```python Python (async)
-import asyncio
-
-import thunder_sandbox as thunder
-
 transfer = await sandbox.filesystem.start_upload_async("./dataset", "/data/dataset")
-while transfer.progress.phase not in (thunder.TransferPhase.DONE, thunder.TransferPhase.FAILED):
-    progress = transfer.progress
-    if progress.bytes_total:
-        print(f"{progress.phase.value}: {progress.bytes_done / progress.bytes_total:.0%}")
-    else:
-        print(progress.phase.value)
-    await asyncio.sleep(1)
-print("uploaded to", await transfer.wait_async())  # raises if it failed
+while True:
+    try:
+        print("uploaded to", await transfer.wait_async(timeout_sec=1))  # raises if it failed
+        break
+    except thunder.SandboxTimeoutError:
+        progress = transfer.progress
+        print(f"{progress.phase.value}: {progress.bytes_done} of {progress.bytes_total or '?'} bytes")
 ```
 </CodeGroup>
 
 ## What is kept
 
 - Uploads keep each file's mode, including setuid, setgid and sticky bits, its modification time, and symbolic links as links.
-- Downloads keep the permission bits, plus read and write for you. They drop setuid, setgid and sticky bits and follow symbolic links, so only regular files and directories arrive.
+- Downloads keep the permission bits, plus read and write for you (and execute, for directories). They drop setuid, setgid and sticky bits and follow symbolic links, so only regular files and directories arrive.
 - Empty directories, modification times and hard links are kept both ways. Devices, FIFOs and sockets are left out.
 
 ## Ownership
@@ -205,8 +192,6 @@ await sandbox.filesystem.upload_async("./site", "/srv/site", user="www-data", gr
 ```
 </CodeGroup>
 
-A sandbox [created by an SDK before 1.0](/sandboxes/sandbox#sandboxes-from-before-sdk-10) always writes uploads as root; passing `user` or `group` there raises `UnsupportedFeatureError` before anything is copied. Change the owner afterwards with `sandbox.exec("chown", "-R", "www-data:www-data", "/srv/site")`.
-
 Downloads belong to you.
 
 ## Small files
@@ -215,33 +200,25 @@ There is no separate call to read or write a file: copy it, or run a command.
 
 <CodeGroup>
 ```python Python
-import pathlib
-import tempfile
+pathlib.Path("config.json").write_text('{"debug": true}\n')
+sandbox.filesystem.upload("config.json", "/app/config.json")
 
-with tempfile.TemporaryDirectory() as tmp:
-    config = pathlib.Path(tmp) / "config.json"
-    config.write_text('{"debug": true}\n')
-    sandbox.filesystem.upload(config, "/app/config.json")
+p = sandbox.exec("cat", "/app/config.json")
+print(p.stdout.read())
 
-print(sandbox.exec("cat", "/app/config.json").stdout.read())
-print(sandbox.exec("ls", "-la", "/app").stdout.read())
-sandbox.exec("rm", "-rf", "/app/cache").wait()
+p = sandbox.exec("rm", "-rf", "/app/cache")
+p.wait()
 ```
 
 ```python Python (async)
-import pathlib
-import tempfile
+pathlib.Path("config.json").write_text('{"debug": true}\n')
+await sandbox.filesystem.upload_async("config.json", "/app/config.json")
 
-with tempfile.TemporaryDirectory() as tmp:
-    config = pathlib.Path(tmp) / "config.json"
-    config.write_text('{"debug": true}\n')
-    await sandbox.filesystem.upload_async(config, "/app/config.json")
+p = await sandbox.exec_async("cat", "/app/config.json")
+print(await p.stdout.read_async())
 
-process = await sandbox.exec_async("cat", "/app/config.json")
-print(await process.stdout.read_async())
-process = await sandbox.exec_async("ls", "-la", "/app")
-print(await process.stdout.read_async())
-await (await sandbox.exec_async("rm", "-rf", "/app/cache")).wait_async()
+p = await sandbox.exec_async("rm", "-rf", "/app/cache")
+await p.wait_async()
 ```
 </CodeGroup>
 
@@ -251,9 +228,9 @@ With `start_upload`, wait for the transfer before running a command that reads t
 
 `upload` and `download` raise every error themselves. With `start_upload` and `start_download`, errors come at two points:
 
-- **From `start_upload` or `start_download`**, before anything is copied: a bad argument, such as an empty sandbox path or a local source that doesn't exist, raises `InvalidRequestError`; an option the sandbox doesn't support, such as `user` on a sandbox created by an SDK before 1.0, raises `UnsupportedFeatureError`.
+- **From `start_upload` or `start_download`**, before anything is copied: a bad argument, such as an empty sandbox path or a local source that doesn't exist, raises `InvalidRequestError`.
 - **From `wait()`**, for anything after the copy has started.
 
-Downloading a sandbox path that doesn't exist raises `NotFoundError`, or `SandboxFailedError` from a sandbox created by an SDK before 1.0. A conflict between a directory and a file raises without changing anything, and a transfer that runs past its own `timeout_sec` raises `SandboxTimeoutError`.
+Downloading a sandbox path that doesn't exist raises `NotFoundError`. A conflict between a directory and a file raises without changing anything, and a transfer that runs past its own `timeout_sec` raises `SandboxTimeoutError`.
 
 A background transfer that fails has phase `FAILED`, and its error is kept for `wait()` to raise, however late you call it.

@@ -1,0 +1,93 @@
+---
+title: "Regions"
+description: "Choose where a sandbox may run, and what each choice costs."
+---
+
+By default, a sandbox runs wherever Thunder has capacity. `region` limits where it may run. Pass one region, or a list of regions: the sandbox may run in any of them. A region is a location, not a data-residency guarantee.
+
+<CodeGroup>
+```python Python
+import thunder_sandbox as thunder
+
+sandbox = thunder.Sandbox.create(region="us", timeout_sec=300)
+print(sandbox.region)  # ('us',)
+sandbox.terminate()
+
+sandbox = thunder.Sandbox.create(region=["us-central", "mx"], timeout_sec=300)
+print(sandbox.region)  # ('mx', 'us-central')
+sandbox.terminate()
+```
+
+```python Python (async)
+import thunder_sandbox as thunder
+
+sandbox = await thunder.Sandbox.create_async(region="us", timeout_sec=300)
+print(sandbox.region)  # ('us',)
+await sandbox.terminate_async()
+
+sandbox = await thunder.Sandbox.create_async(region=["us-central", "mx"], timeout_sec=300)
+print(sandbox.region)  # ('mx', 'us-central')
+await sandbox.terminate_async()
+```
+</CodeGroup>
+
+## Pricing
+
+Asking for a region multiplies the sandbox's price. Which multiplier applies depends on the regions you pass:
+
+| You pass | Multiplier |
+| --- | --- |
+| No region | None (1×) |
+| At least one broad region (`"us"`, `"eu"` or `"ap"`) | Broad: **1.15×** |
+| Only narrow regions | Narrow: **1.75×** |
+
+A list with any broad region in it is priced as broad, even if it also has narrow regions: `["us", "mx"]` costs 1.15×, while `["us-east", "mx"]` costs 1.75×.
+
+The region multiplier is separate from the [timing-sensitive](/sandboxes/sandbox#timing-sensitive-sandboxes) multiplier (1.5×), and a sandbox that has both pays both. A timing-sensitive sandbox in `"us-east"` costs its resources' rates × 1.5 × 1.75.
+
+The multipliers come from the [pricing API](/sandboxes/client#pricing), as `broad_region_multiplier`, `narrow_region_multiplier` and `timing_sensitive_multiplier`, and `sandbox.get_price_per_second()` applies them.
+
+## Available regions
+
+A region is broad or narrow. A broad region covers every narrow region listed under it.
+
+| Broad | Narrow | Notes |
+| --- | --- | --- |
+| `"us"` | | United States |
+| | `"us-east"` | |
+| | `"us-central"` | |
+| | `"us-south"` | |
+| | `"us-west"` | |
+| `"eu"` | | European Economic Area |
+| | `"eu-west"` | |
+| | `"eu-north"` | |
+| | `"eu-south"` | |
+| `"ap"` | | Asia-Pacific |
+| | `"ap-northeast"` | |
+| | `"ap-southeast"` | |
+| | `"ap-south"` | |
+| | `"jp"` | Japan |
+| | `"kr"` | South Korea |
+| | `"au"` | Australia |
+| | `"in"` | India |
+| | `"uk"` | United Kingdom |
+| | `"ca"` | Canada |
+| | `"me"` | Middle East |
+| | `"sa"` | South America |
+| | `"af"` | Africa |
+| | `"mx"` | Mexico |
+
+`"uk"` is not part of `"eu"`. To allow both, pass `["eu", "uk"]`, which is priced as broad.
+
+## Reading the region back
+
+`sandbox.region` is a tuple of the regions `create` asked for, lowercase and sorted, with duplicates removed, or `None` if it asked for none. It doesn't say which of them the sandbox landed in.
+
+## Errors
+
+- A name that isn't a region raises `InvalidRequestError`. The message lists every region you can ask for.
+- If none of the regions has room for the sandbox, `create` raises `CapacityError`. Add regions, or pass `queue=True` to [wait for capacity](/sandboxes/sandbox#queueing).
+
+## In Harbor
+
+Harbor's Thunder environment takes the same names: `--ek region=us`, or a list as JSON, `--ek 'region=["us","ca"]'`. See [Harbor](/sandboxes/harbor).

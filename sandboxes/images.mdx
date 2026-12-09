@@ -5,7 +5,7 @@ description: "Boot a sandbox from a registry image, a Dockerfile, or a snapshot,
 
 An `Image` is a recipe: a registry reference, a local directory with a `Dockerfile`, or a [snapshot](#snapshots) of a sandbox. Making one does nothing. `Sandbox.create` hands the recipe to Thunder, which builds or pulls it the first time and reuses the result after that.
 
-Without an `image`, a sandbox boots Thunder's base image: a minimal Ubuntu 24.04 with Docker installed. It has no Python, so pass an image for anything beyond shell tools and containers.
+Without an `image`, a sandbox boots Thunder's base image: a minimal Ubuntu 24.04 with Docker installed. It has no Python, so pass an image for anything beyond shell tools and containers. Thunder builds the base image for your workspace like any other, so the first sandbox without an image takes longer to start.
 
 ## Registry images
 
@@ -19,7 +19,6 @@ private = thunder.Image.from_registry(
     "registry.example.com/team/app:2.1",
     username="robot$ci",
     password="<registry_token>",
-    display_name="team app 2.1",
 )
 
 sandbox = thunder.Sandbox.create(image=public, timeout_sec=300)
@@ -27,8 +26,6 @@ sandbox.terminate()
 ```
 
 ```python Python (async)
-import asyncio
-
 import thunder_sandbox as thunder
 
 public = thunder.Image.from_registry("python:3.12-slim")
@@ -37,26 +34,20 @@ private = thunder.Image.from_registry(
     "registry.example.com/team/app:2.1",
     username="robot$ci",
     password="<registry_token>",
-    display_name="team app 2.1",
 )
 
-
-async def main() -> None:
-    sandbox = await thunder.Sandbox.create_async(image=public, timeout_sec=300)
-    await sandbox.terminate_async()
-
-
-asyncio.run(main())
+sandbox = await thunder.Sandbox.create_async(image=public, timeout_sec=300)
+await sandbox.terminate_async()
 ```
 </CodeGroup>
 
-`username` and `password` go together, and Thunder uses them only to pull that image. `display_name` labels the image in Thunder's listings. Neither is part of the recipe, so two images with the same URL are equal however they authenticate, and an image's `repr` never shows its credentials.
+`username` and `password` go together, and Thunder uses them only to pull that image. They aren't part of the recipe, so two images with the same URL are equal however they authenticate, and an image's `repr` never shows its credentials.
 
 Thunder resolves a tag to its digest on every `create`, so a new push to `:latest` reaches the next sandbox. Pin a digest (`@sha256:...`) when every sandbox must run exactly the same bits.
 
 ## Dockerfiles
 
-`Image.from_dockerfile` takes a directory containing a `Dockerfile`. The directory is the build context, filtered by its `.dockerignore`, up to 5 GiB and 100,000 entries.
+`Image.from_dockerfile` takes a directory containing a `Dockerfile`. The directory is the build context, filtered by its `.dockerignore`, up to 5 GiB and 100,000 entries. The context must finish uploading within 45 minutes, about 2 MB/s for a 5 GiB one; otherwise `create` raises `SandboxTimeoutError`, saying the image upload expired.
 
 ```text
 env/
@@ -74,48 +65,34 @@ WORKDIR /app
 
 <CodeGroup>
 ```python Python
-import thunder_sandbox as thunder
-
-image = thunder.Image.from_dockerfile("./env", display_name="eval env")
+image = thunder.Image.from_dockerfile("./env")
 sandbox = thunder.Sandbox.create(image=image, timeout_sec=600)
-try:
-    sandbox.wait_until_ready()
-    print(sandbox.exec("pip", "list").stdout.read())
-finally:
-    sandbox.terminate()
+sandbox.wait_until_ready()
+
+p = sandbox.exec("pip", "list")
+print(p.stdout.read())
+
+sandbox.terminate()
 ```
 
 ```python Python (async)
-import asyncio
+image = thunder.Image.from_dockerfile("./env")
+sandbox = await thunder.Sandbox.create_async(image=image, timeout_sec=600)
+await sandbox.wait_until_ready_async()
 
-import thunder_sandbox as thunder
+p = await sandbox.exec_async("pip", "list")
+print(await p.stdout.read_async())
 
-
-async def main() -> None:
-    image = thunder.Image.from_dockerfile("./env", display_name="eval env")
-    sandbox = await thunder.Sandbox.create_async(image=image, timeout_sec=600)
-    try:
-        await sandbox.wait_until_ready_async()
-        process = await sandbox.exec_async("pip", "list")
-        print(await process.stdout.read_async())
-    finally:
-        await sandbox.terminate_async()
-
-
-asyncio.run(main())
+await sandbox.terminate_async()
 ```
 </CodeGroup>
 
-The SDK reads the context at each `create`, so edits to the directory are picked up the next time. It uploads the context only when Thunder hasn't built that exact recipe. A build that fails raises `SandboxFailedError` with the build's error.
+The SDK reads the context at each `create`, so edits to the directory are picked up the next time. It uploads the context only when Thunder hasn't built that exact recipe. A build that fails fails the sandbox: `wait_until_ready` raises `SandboxFailedError` with the build's error.
 
 If the `FROM` image is in a private registry, pass that registry's credentials. They are offered only to `registry_host`, never to any other registry the build pulls from:
 
 <CodeGroup>
 ```python Python
-import os
-
-import thunder_sandbox as thunder
-
 image = thunder.Image.from_dockerfile(
     "./env",
     registry_host="ghcr.io",
@@ -125,10 +102,6 @@ image = thunder.Image.from_dockerfile(
 ```
 
 ```python Python (async)
-import os
-
-import thunder_sandbox as thunder
-
 # Making an Image does no I/O, so there is nothing to await.
 image = thunder.Image.from_dockerfile(
     "./env",
@@ -141,7 +114,7 @@ image = thunder.Image.from_dockerfile(
 
 ## Caching
 
-Thunder builds each recipe once per organization: a registry image once per digest, a Dockerfile once per set of build-context contents. A recipe already built, in any workspace, is ready at once. The first sandbox from a new recipe waits for the build or import; `create` returns only once the image is ready.
+Thunder builds each recipe once per organization: a registry image once per digest, a Dockerfile once per set of build-context contents. A recipe already built, in any workspace, is ready at once. The first sandbox from a new recipe waits for the build or import. `create` returns at once, with the sandbox's status `BUILDING`; the sandbox already counts against your sandbox limit. `wait_until_ready` waits for the build first, then applies its `timeout_sec` to booting. Sandboxes started from the same new recipe at the same time share one build.
 
 Images have no IDs to manage, except snapshots. Thunder may remove a built image once no sandbox uses it, and builds it again the next time a sandbox needs it. `sandbox.image_id` reports which build a sandbox runs.
 
@@ -151,27 +124,15 @@ Images have no IDs to manage, except snapshots. Thunder may remove a built image
 
 <CodeGroup>
 ```python Python
-import thunder_sandbox as thunder
-
 image = thunder.Image.from_snapshot("snap-0123456789abcdef")
 sandbox = thunder.Sandbox.create(image=image, timeout_sec=900)
 sandbox.terminate()
 ```
 
 ```python Python (async)
-import asyncio
-
-import thunder_sandbox as thunder
-
 image = thunder.Image.from_snapshot("snap-0123456789abcdef")
-
-
-async def main() -> None:
-    sandbox = await thunder.Sandbox.create_async(image=image, timeout_sec=900)
-    await sandbox.terminate_async()
-
-
-asyncio.run(main())
+sandbox = await thunder.Sandbox.create_async(image=image, timeout_sec=900)
+await sandbox.terminate_async()
 ```
 </CodeGroup>
 
@@ -210,8 +171,6 @@ Leave an argument out (or pass `None`) to keep the image's value. Pass an empty 
 
 <CodeGroup>
 ```python Python
-import thunder_sandbox as thunder
-
 sandbox = thunder.Sandbox.create(
     image=thunder.Image.from_registry("python:3.12-slim"),
     entrypoint=["python3", "-m", "http.server", "8000"],
@@ -219,42 +178,34 @@ sandbox = thunder.Sandbox.create(
     restart=thunder.RestartPolicy.ALWAYS,
     timeout_sec=600,
 )
-try:
-    sandbox.wait_until_ready()
-    command = sandbox.get_command()
-    print(command.entrypoint, command.workdir, command.restart, command.state)
-    print(sandbox.exec("python3", "-c", "import urllib.request as u; print(u.urlopen('http://localhost:8000').status)").stdout.read())
-finally:
-    sandbox.terminate()
+sandbox.wait_until_ready()
+
+command = sandbox.get_command()
+print(command.entrypoint, command.workdir, command.restart, command.state)
+
+p = sandbox.exec("python3", "-c", "import urllib.request as u; print(u.urlopen('http://localhost:8000').status)")
+print(p.stdout.read())
+
+sandbox.terminate()
 ```
 
 ```python Python (async)
-import asyncio
+sandbox = await thunder.Sandbox.create_async(
+    image=thunder.Image.from_registry("python:3.12-slim"),
+    entrypoint=["python3", "-m", "http.server", "8000"],
+    workdir="/srv",
+    restart=thunder.RestartPolicy.ALWAYS,
+    timeout_sec=600,
+)
+await sandbox.wait_until_ready_async()
 
-import thunder_sandbox as thunder
+command = await sandbox.get_command_async()
+print(command.entrypoint, command.workdir, command.restart, command.state)
 
+p = await sandbox.exec_async("python3", "-c", "import urllib.request as u; print(u.urlopen('http://localhost:8000').status)")
+print(await p.stdout.read_async())
 
-async def main() -> None:
-    sandbox = await thunder.Sandbox.create_async(
-        image=thunder.Image.from_registry("python:3.12-slim"),
-        entrypoint=["python3", "-m", "http.server", "8000"],
-        workdir="/srv",
-        restart=thunder.RestartPolicy.ALWAYS,
-        timeout_sec=600,
-    )
-    try:
-        await sandbox.wait_until_ready_async()
-        command = await sandbox.get_command_async()
-        print(command.entrypoint, command.workdir, command.restart, command.state)
-        process = await sandbox.exec_async(
-            "python3", "-c", "import urllib.request as u; print(u.urlopen('http://localhost:8000').status)"
-        )
-        print(await process.stdout.read_async())
-    finally:
-        await sandbox.terminate_async()
-
-
-asyncio.run(main())
+await sandbox.terminate_async()
 ```
 </CodeGroup>
 
@@ -264,44 +215,33 @@ Under `ALWAYS`, the command's `state` is `RUNNING`, or `STARTING` while it waits
 
 <CodeGroup>
 ```python Python
-import thunder_sandbox as thunder
-
 sandbox = thunder.Sandbox.create(
     image=thunder.Image.from_registry("python:3.12-slim"),
     cmd=["python3", "-c", "print('setup done')"],
     timeout_sec=300,
 )
-try:
-    sandbox.wait_until_ready()
-    command = sandbox.get_command()
-    print("exit code:", command.wait())
-    print(command.stdout.read(), end="")
-finally:
-    sandbox.terminate()
+sandbox.wait_until_ready()
+
+command = sandbox.get_command()
+print("exit code:", command.wait())
+print(command.stdout.read(), end="")
+
+sandbox.terminate()
 ```
 
 ```python Python (async)
-import asyncio
+sandbox = await thunder.Sandbox.create_async(
+    image=thunder.Image.from_registry("python:3.12-slim"),
+    cmd=["python3", "-c", "print('setup done')"],
+    timeout_sec=300,
+)
+await sandbox.wait_until_ready_async()
 
-import thunder_sandbox as thunder
+command = await sandbox.get_command_async()
+print("exit code:", await command.wait_async())
+print(await command.stdout.read_async(), end="")
 
-
-async def main() -> None:
-    sandbox = await thunder.Sandbox.create_async(
-        image=thunder.Image.from_registry("python:3.12-slim"),
-        cmd=["python3", "-c", "print('setup done')"],
-        timeout_sec=300,
-    )
-    try:
-        await sandbox.wait_until_ready_async()
-        command = await sandbox.get_command_async()
-        print("exit code:", await command.wait_async())
-        print(await command.stdout.read_async(), end="")
-    finally:
-        await sandbox.terminate_async()
-
-
-asyncio.run(main())
+await sandbox.terminate_async()
 ```
 </CodeGroup>
 

@@ -20,10 +20,10 @@ There are three kinds of policy, described by `InternetAccess`:
 `create` and `network.update_policy` take the same three options:
 
 - `block_network=True` blocks all outbound traffic. It can't be combined with an allowlist.
-- `outbound_cidr_allowlist` takes IPv4 or IPv6 address ranges in CIDR form, such as `"203.0.113.0/24"`, `"1.1.1.1/32"` or `"2001:db8::/32"`.
+- `outbound_cidr_allowlist` takes IPv4 address ranges in CIDR form, such as `"203.0.113.0/24"` or `"1.1.1.1/32"`. IPv6 isn't supported.
 - `outbound_domain_allowlist` takes host names: `"example.com"` matches that name only, `"*.example.com"` matches its subdomains, and `"*"` matches any name.
 
-Once you pass either allowlist, the sandbox reaches only what the lists allow, and a list you leave out allows nothing of its kind. The lists add together: a connection is allowed if either list allows it.
+Once you pass either allowlist, the sandbox reaches only what the lists allow, and a list you leave out allows nothing of its kind. The lists add together: a connection is allowed if either list allows it. An empty list counts as passed: `outbound_domain_allowlist=[]` alone allows nothing, like `block_network=True`, but the policy reads back as `RESTRICTED`.
 
 <CodeGroup>
 ```python Python
@@ -43,26 +43,19 @@ restricted.terminate()
 ```
 
 ```python Python (async)
-import asyncio
-
 import thunder_sandbox as thunder
 
+closed = await thunder.Sandbox.create_async(block_network=True, timeout_sec=300)
 
-async def main() -> None:
-    closed = await thunder.Sandbox.create_async(block_network=True, timeout_sec=300)
+restricted = await thunder.Sandbox.create_async(
+    outbound_domain_allowlist=["pypi.org", "files.pythonhosted.org"],
+    outbound_cidr_allowlist=["1.1.1.0/24"],
+    timeout_sec=300,
+)
+print(restricted.network.policy)
 
-    restricted = await thunder.Sandbox.create_async(
-        outbound_domain_allowlist=["pypi.org", "files.pythonhosted.org"],
-        outbound_cidr_allowlist=["1.1.1.0/24"],
-        timeout_sec=300,
-    )
-    print(restricted.network.policy)
-
-    await closed.terminate_async()
-    await restricted.terminate_async()
-
-
-asyncio.run(main())
+await closed.terminate_async()
+await restricted.terminate_async()
 ```
 </CodeGroup>
 
@@ -82,57 +75,41 @@ A common pattern is to open the network for setup, then close it before running 
 
 <CodeGroup>
 ```python Python
-import thunder_sandbox as thunder
-
 sandbox = thunder.Sandbox.create(
     image=thunder.Image.from_registry("python:3.12-slim"),
     timeout_sec=900,
 )
-try:
-    sandbox.wait_until_ready()
-    sandbox.exec("pip", "install", "--quiet", "requests").wait()
+sandbox.wait_until_ready()
+p = sandbox.exec("pip", "install", "--quiet", "requests")
+p.wait()
 
-    sandbox.network.update_policy(block_network=True)
-    print(sandbox.network.policy.internet_access)  # InternetAccess.CLOSED
+sandbox.network.update_policy(block_network=True)
+print(sandbox.network.policy.internet_access)  # InternetAccess.CLOSED
 
-    probe = sandbox.exec("python3", "-c", "import requests; requests.get('https://example.com', timeout=5)")
-    print("blocked:", probe.wait() != 0)
+p = sandbox.exec("python3", "-c", "import requests; requests.get('https://example.com', timeout=5)")
+print("blocked:", p.wait() != 0)
 
-    sandbox.network.update_policy()  # open again
-finally:
-    sandbox.terminate()
+sandbox.network.update_policy()  # open again
+sandbox.terminate()
 ```
 
 ```python Python (async)
-import asyncio
+sandbox = await thunder.Sandbox.create_async(
+    image=thunder.Image.from_registry("python:3.12-slim"),
+    timeout_sec=900,
+)
+await sandbox.wait_until_ready_async()
+p = await sandbox.exec_async("pip", "install", "--quiet", "requests")
+await p.wait_async()
 
-import thunder_sandbox as thunder
+await sandbox.network.update_policy_async(block_network=True)
+print(sandbox.network.policy.internet_access)  # InternetAccess.CLOSED
 
+p = await sandbox.exec_async("python3", "-c", "import requests; requests.get('https://example.com', timeout=5)")
+print("blocked:", await p.wait_async() != 0)
 
-async def main() -> None:
-    sandbox = await thunder.Sandbox.create_async(
-        image=thunder.Image.from_registry("python:3.12-slim"),
-        timeout_sec=900,
-    )
-    try:
-        await sandbox.wait_until_ready_async()
-        install = await sandbox.exec_async("pip", "install", "--quiet", "requests")
-        await install.wait_async()
-
-        await sandbox.network.update_policy_async(block_network=True)
-        print(sandbox.network.policy.internet_access)  # InternetAccess.CLOSED
-
-        probe = await sandbox.exec_async(
-            "python3", "-c", "import requests; requests.get('https://example.com', timeout=5)"
-        )
-        print("blocked:", await probe.wait_async() != 0)
-
-        await sandbox.network.update_policy_async()  # open again
-    finally:
-        await sandbox.terminate_async()
-
-
-asyncio.run(main())
+await sandbox.network.update_policy_async()  # open again
+await sandbox.terminate_async()
 ```
 </CodeGroup>
 
@@ -142,7 +119,7 @@ asyncio.run(main())
 
 `sandbox.network.policy` is a `NetworkPolicy` with `internet_access`, `outbound_cidr_allowlist` and `outbound_domain_allowlist`. It is the policy as last read: `update_policy` and `sandbox.refresh()` read it again.
 
-Thunder stores a policy in a normal form, so what you read back can differ from what you passed: address ranges are reduced to their network address (`10.1.2.3/8` becomes `10.0.0.0/8`, and `2001:db8::1/32` becomes `2001:db8::/32`), domains are lowercased without a trailing dot, duplicates are dropped, and each list is sorted. An entry that isn't a valid range or domain raises `InvalidRequestError` before anything is sent. Every address range needs a prefix length in plain decimal: write `1.1.1.1/32`, not `1.1.1.1` or `1.1.1.0/255.255.255.0`.
+Thunder stores a policy in a normal form, so what you read back can differ from what you passed: address ranges are reduced to their network address (`10.1.2.3/8` becomes `10.0.0.0/8`), domains are lowercased without a trailing dot, duplicates are dropped, and each list is sorted. An entry that isn't a valid IPv4 range or domain raises `InvalidRequestError` before anything is sent. Every address range needs a prefix length in plain decimal: write `1.1.1.1/32`, not `1.1.1.1` or `1.1.1.0/255.255.255.0`.
 
 ## Tunnels to a port
 
@@ -194,7 +171,6 @@ A tunnel survives the network between your machine and the sandbox failing for u
 | `InvalidRequestError` | `port` isn't an integer from 1 to 65535. |
 | `ConnectionError` | Nothing listens on the port (after about 10 seconds), or the tunnel was lost. |
 | `CapacityError` | The sandbox already has 256 tunnels open. |
-| `UnsupportedFeatureError` | The sandbox was [created by an SDK before 1.0](/sandboxes/sandbox#sandboxes-from-before-sdk-10). |
 | `ValueError` | A read or write after `close()`, or a write after `write_eof()`. |
 
 ## SSH
@@ -209,12 +185,10 @@ ssh -i {cred.identity_file} -o CertificateFile={cred.certificate_file} \
     {cred.user}@{sandbox.id}
 ```
 
-From Python:
+From Python, `sys.executable` runs the tunnel with the same Python, which has the SDK:
 
 <CodeGroup>
 ```python Python
-import subprocess
-
 cred = sandbox.network.ssh_credential()
 subprocess.run(
     [
@@ -222,7 +196,7 @@ subprocess.run(
         "-i", str(cred.identity_file),
         "-o", f"CertificateFile={cred.certificate_file}",
         "-o", "IdentitiesOnly=yes",
-        "-o", f"ProxyCommand=python -m thunder_sandbox.tunnel {sandbox.id} 22",
+        "-o", f"ProxyCommand={sys.executable} -m thunder_sandbox.tunnel {sandbox.id} 22",
         "-o", "StrictHostKeyChecking=accept-new",
         "-o", "UserKnownHostsFile=/dev/null",
         f"{cred.user}@{sandbox.id}",
@@ -233,21 +207,21 @@ subprocess.run(
 ```
 
 ```python Python (async)
-import asyncio
-
 cred = await sandbox.network.ssh_credential_async()
-ssh = await asyncio.create_subprocess_exec(
-    "ssh",
-    "-i", str(cred.identity_file),
-    "-o", f"CertificateFile={cred.certificate_file}",
-    "-o", "IdentitiesOnly=yes",
-    "-o", f"ProxyCommand=python -m thunder_sandbox.tunnel {sandbox.id} 22",
-    "-o", "StrictHostKeyChecking=accept-new",
-    "-o", "UserKnownHostsFile=/dev/null",
-    f"{cred.user}@{sandbox.id}",
-    "uptime",
+subprocess.run(
+    [
+        "ssh",
+        "-i", str(cred.identity_file),
+        "-o", f"CertificateFile={cred.certificate_file}",
+        "-o", "IdentitiesOnly=yes",
+        "-o", f"ProxyCommand={sys.executable} -m thunder_sandbox.tunnel {sandbox.id} 22",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "UserKnownHostsFile=/dev/null",
+        f"{cred.user}@{sandbox.id}",
+        "uptime",
+    ],
+    check=True,
 )
-print("exit code:", await ssh.wait())
 ```
 </CodeGroup>
 
@@ -264,4 +238,4 @@ The key is kept under the SDK's root directory (`TNR_HOME`, default `~/.thunder`
 
 Sessions can run commands and interactive shells, and `scp` and `sftp` work with the same options. Port forwarding (`ssh -L`, `-R`, `-D`) is refused: to reach a port in the sandbox, open a [tunnel](#tunnels-to-a-port) with `network.connect` instead.
 
-Like any tunnel, SSH needs a sandbox created with SDK 1.0 or later: `ssh_credential` raises `UnsupportedFeatureError` for an older one. It raises `OSError` if the credential files can't be written.
+`ssh_credential` raises `OSError` if the credential files can't be written.

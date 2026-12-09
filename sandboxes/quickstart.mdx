@@ -31,13 +31,13 @@ sandbox = thunder.Sandbox.create(
     image=thunder.Image.from_registry("python:3.12-slim"),
     timeout_sec=900,
 )
-try:
-    sandbox.wait_until_ready()
-    process = sandbox.exec("python3", "-c", "print('hello from', __import__('platform').node())")
-    print(process.stdout.read(), end="")
-    print("exit code:", process.wait())
-finally:
-    sandbox.terminate()
+sandbox.wait_until_ready()
+
+p = sandbox.exec("python3", "-c", "print('hello from', __import__('platform').node())")
+print(p.stdout.read(), end="")
+print("exit code:", p.wait())
+
+sandbox.terminate()
 ```
 
 ```python Python (async)
@@ -46,20 +46,18 @@ import asyncio
 import thunder_sandbox as thunder
 
 
-async def main() -> None:
+async def main():
     sandbox = await thunder.Sandbox.create_async(
         image=thunder.Image.from_registry("python:3.12-slim"),
         timeout_sec=900,
     )
-    try:
-        await sandbox.wait_until_ready_async()
-        process = await sandbox.exec_async(
-            "python3", "-c", "print('hello from', __import__('platform').node())"
-        )
-        print(await process.stdout.read_async(), end="")
-        print("exit code:", await process.wait_async())
-    finally:
-        await sandbox.terminate_async()
+    await sandbox.wait_until_ready_async()
+
+    p = await sandbox.exec_async("python3", "-c", "print('hello from', __import__('platform').node())")
+    print(await p.stdout.read_async(), end="")
+    print("exit code:", await p.wait_async())
+
+    await sandbox.terminate_async()
 
 
 asyncio.run(main())
@@ -84,14 +82,13 @@ sandbox = thunder.Sandbox.create(
     gpu_count=1,
     timeout_sec=900,
 )
-try:
-    sandbox.wait_until_ready()
-    sandbox.filesystem.upload("run.sh", "/work/run.sh")
-    process = sandbox.exec("sh", "/work/run.sh")
-    print(process.stdout.read(), end="")
-    process.wait()
-finally:
-    sandbox.terminate()
+sandbox.wait_until_ready()
+sandbox.filesystem.upload("run.sh", "/work/run.sh")
+
+p = sandbox.exec("sh", "/work/run.sh")
+print(p.stdout.read(), end="")
+
+sandbox.terminate()
 ```
 
 ```python Python (async)
@@ -100,23 +97,23 @@ import pathlib
 
 import thunder_sandbox as thunder
 
+pathlib.Path("run.sh").write_text("nvidia-smi --query-gpu=name --format=csv,noheader\n")
 
-async def main() -> None:
-    pathlib.Path("run.sh").write_text("nvidia-smi --query-gpu=name --format=csv,noheader\n")
+
+async def main():
     sandbox = await thunder.Sandbox.create_async(
         image=thunder.Image.from_registry("nvidia/cuda:12.4.1-base-ubuntu22.04"),
         gpu_type=thunder.GPUType.H100,
         gpu_count=1,
         timeout_sec=900,
     )
-    try:
-        await sandbox.wait_until_ready_async()
-        await sandbox.filesystem.upload_async("run.sh", "/work/run.sh")
-        process = await sandbox.exec_async("sh", "/work/run.sh")
-        print(await process.stdout.read_async(), end="")
-        await process.wait_async()
-    finally:
-        await sandbox.terminate_async()
+    await sandbox.wait_until_ready_async()
+    await sandbox.filesystem.upload_async("run.sh", "/work/run.sh")
+
+    p = await sandbox.exec_async("sh", "/work/run.sh")
+    print(await p.stdout.read_async(), end="")
+
+    await sandbox.terminate_async()
 
 
 asyncio.run(main())
@@ -135,6 +132,7 @@ A sandbox boots its image as a Firecracker microVM, with the image's own systemd
   <Card title="Client" href="/sandboxes/client">Credentials, workspaces, pricing, and errors.</Card>
   <Card title="Images" href="/sandboxes/images">Registry images, Dockerfiles, and the image's command.</Card>
   <Card title="Sandbox" href="/sandboxes/sandbox">Resources, lifetime, queueing, and finding sandboxes.</Card>
+  <Card title="Regions" href="/sandboxes/regions">Where a sandbox may run, and what each choice costs.</Card>
   <Card title="Running commands" href="/sandboxes/running-commands">Streams, stdin, terminals, timeouts, and reattaching.</Card>
   <Card title="Network" href="/sandboxes/network">Outbound policies, tunnels to ports, and SSH.</Card>
   <Card title="Filesystem" href="/sandboxes/filesystem">Copy files and directories in and out, and follow their progress.</Card>

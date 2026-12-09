@@ -17,45 +17,37 @@ sandbox = thunder.Sandbox.create(
     image=thunder.Image.from_registry("python:3.12-slim"),
     timeout_sec=1800,
 )
-try:
-    sandbox.wait_until_ready()
-    sandbox.exec("pip", "install", "--quiet", "numpy").wait()
+sandbox.wait_until_ready()
+p = sandbox.exec("pip", "install", "--quiet", "numpy")
+p.wait()
 
-    snapshot_id = sandbox.filesystem.snapshot(name="python-numpy")
-    snapshot = thunder.Snapshot.from_id(snapshot_id).wait_until_ready()
-    print(snapshot.id, snapshot.status, snapshot.storage_gib)
-finally:
-    sandbox.terminate()
+snapshot_id = sandbox.filesystem.snapshot(name="python-numpy")
+snapshot = thunder.Snapshot.from_id(snapshot_id).wait_until_ready()
+print(snapshot.id, snapshot.status, snapshot.storage_gib)
+
+sandbox.terminate()
 ```
 
 ```python Python (async)
-import asyncio
-
 import thunder_sandbox as thunder
 
+sandbox = await thunder.Sandbox.create_async(
+    image=thunder.Image.from_registry("python:3.12-slim"),
+    timeout_sec=1800,
+)
+await sandbox.wait_until_ready_async()
+p = await sandbox.exec_async("pip", "install", "--quiet", "numpy")
+await p.wait_async()
 
-async def main() -> None:
-    sandbox = await thunder.Sandbox.create_async(
-        image=thunder.Image.from_registry("python:3.12-slim"),
-        timeout_sec=1800,
-    )
-    try:
-        await sandbox.wait_until_ready_async()
-        install = await sandbox.exec_async("pip", "install", "--quiet", "numpy")
-        await install.wait_async()
+snapshot_id = await sandbox.filesystem.snapshot_async(name="python-numpy")
+snapshot = await thunder.Snapshot.from_id(snapshot_id).wait_until_ready_async()
+print(snapshot.id, snapshot.status, snapshot.storage_gib)
 
-        snapshot_id = await sandbox.filesystem.snapshot_async(name="python-numpy")
-        snapshot = await thunder.Snapshot.from_id(snapshot_id).wait_until_ready_async()
-        print(snapshot.id, snapshot.status, snapshot.storage_gib)
-    finally:
-        await sandbox.terminate_async()
-
-
-asyncio.run(main())
+await sandbox.terminate_async()
 ```
 </CodeGroup>
 
-Only a ready sandbox can be snapshotted, and only one snapshot at a time. The API refuses a sandbox it can't snapshot. `name` labels the snapshot, up to 128 characters; by default it is the sandbox's ID and the time.
+Only a ready sandbox can be snapshotted, and only one snapshot at a time. `name` labels the snapshot, up to 128 characters; by default it is the sandbox's ID and the time.
 
 ### When the filesystem is captured
 
@@ -73,7 +65,7 @@ It doesn't keep memory or running processes: a sandbox started from it boots afr
 
 ## Following a snapshot
 
-`Snapshot.from_id(snapshot_id)` makes a handle without reading anything, so its properties are `None` until `refresh()` or `wait_until_ready()` reads the snapshot. Pass `workspace` (a name or `ws-` ID) if the sandbox was in a workspace other than `TNR_WORKSPACE`, else `main`.
+`Snapshot.from_id(snapshot_id)` makes a handle without reading anything, so its properties other than `id` are `None` until `refresh()` or `wait_until_ready()` reads the snapshot. Pass `workspace` (a name or `ws-` ID) if the sandbox was in a workspace other than `TNR_WORKSPACE`, else `main`.
 
 | Method | Does |
 | --- | --- |
@@ -98,8 +90,6 @@ A snapshot that fails can't be used: `wait_until_ready()` raises `SnapshotFailed
 
 <CodeGroup>
 ```python Python
-import thunder_sandbox as thunder
-
 for snapshot in thunder.Snapshot.list():
     print(snapshot.id, snapshot.name, snapshot.status, snapshot.created_at)
 
@@ -109,21 +99,12 @@ if stale.status is thunder.SnapshotStatus.FAILED:
 ```
 
 ```python Python (async)
-import asyncio
+for snapshot in await thunder.Snapshot.list_async():
+    print(snapshot.id, snapshot.name, snapshot.status, snapshot.created_at)
 
-import thunder_sandbox as thunder
-
-
-async def main() -> None:
-    for snapshot in await thunder.Snapshot.list_async():
-        print(snapshot.id, snapshot.name, snapshot.status, snapshot.created_at)
-
-    stale = await thunder.Snapshot.from_id("snap-0123456789abcdef").refresh_async()
-    if stale.status is thunder.SnapshotStatus.FAILED:
-        await stale.delete_async()
-
-
-asyncio.run(main())
+stale = await thunder.Snapshot.from_id("snap-0123456789abcdef").refresh_async()
+if stale.status is thunder.SnapshotStatus.FAILED:
+    await stale.delete_async()
 ```
 </CodeGroup>
 
@@ -133,40 +114,29 @@ Pass [`Image.from_snapshot`](/sandboxes/images#snapshots) as the image. It takes
 
 <CodeGroup>
 ```python Python
-import thunder_sandbox as thunder
-
 restored = thunder.Sandbox.create(
-    image=thunder.Image.from_snapshot(snapshot_id),
+    image=thunder.Image.from_snapshot(snapshot.id),
     timeout_sec=900,
 )
-try:
-    restored.wait_until_ready()
-    process = restored.exec("python3", "-c", "import numpy; print(numpy.__version__)")
-    print(process.stdout.read(), end="")
-finally:
-    restored.terminate()
+restored.wait_until_ready()
+
+p = restored.exec("python3", "-c", "import numpy; print(numpy.__version__)")
+print(p.stdout.read(), end="")
+
+restored.terminate()
 ```
 
 ```python Python (async)
-import asyncio
+restored = await thunder.Sandbox.create_async(
+    image=thunder.Image.from_snapshot(snapshot.id),
+    timeout_sec=900,
+)
+await restored.wait_until_ready_async()
 
-import thunder_sandbox as thunder
+p = await restored.exec_async("python3", "-c", "import numpy; print(numpy.__version__)")
+print(await p.stdout.read_async(), end="")
 
-
-async def main() -> None:
-    restored = await thunder.Sandbox.create_async(
-        image=thunder.Image.from_snapshot(snapshot_id),
-        timeout_sec=900,
-    )
-    try:
-        await restored.wait_until_ready_async()
-        process = await restored.exec_async("python3", "-c", "import numpy; print(numpy.__version__)")
-        print(await process.stdout.read_async(), end="")
-    finally:
-        await restored.terminate_async()
-
-
-asyncio.run(main())
+await restored.terminate_async()
 ```
 </CodeGroup>
 
@@ -175,5 +145,3 @@ asyncio.run(main())
 - **Storage.** The sandbox gets at least the snapshotted sandbox's `storage_gib`: a smaller `storage_gib` is raised to it.
 - **Workspace.** The sandbox starts in the snapshot's workspace.
 - **Startup takes longer.** The sandbox's disk is restored before it boots, which may take minutes. So `wait_until_ready` on the handle `create` returned waits that much longer than its `timeout_sec`: ten minutes plus six seconds per GiB of storage. A handle from `Sandbox.from_id` doesn't know the sandbox was restored, so give it a longer `timeout_sec` yourself.
-
-The API refuses a restore it doesn't support.

@@ -20,9 +20,9 @@ harbor run -d terminal-bench@2.0 -a claude-code -m <model> --env thunder --n-con
 
 - **Dockerfile and image tasks** boot their image as the sandbox, so the agent and verifier run directly in it.
 - **Docker Compose tasks** run in a sandbox booted from Thunder's base VM, which has Docker: Harbor builds the task's services there and runs `docker compose up`.
-- **GPU tasks** get the task's `gpus` and `gpu_types` (`H100`, `A100`, or `A6000`), or the `gpu_type` you pass.
+- **GPU tasks** get the task's `gpus` and `gpu_types` (`H100`, `A100XL`, `A100`, `A6000`, or `L40`), or the `gpu_type` you pass. Case, spaces, `-`, `_`, and a `GB` suffix don't matter, so `A100-80GB`, `a100_80gb`, and `A100 80G` are the same type. `A100`, `A100-80`, and `A100-80GB` mean the 80 GB `A100XL`; `A100-40` asks for the 40 GB card. If `gpu_types` lists several, the sandbox gets the first one Thunder offers, so `["B200", "H100"]` gets an `H100`; `gpu_type` overrides the list.
 - **Network policies** from the task (`no-network`, `allowlist`, `public`, per phase and per step) and from `--allow-agent-host` are applied as [sandbox network policies](/sandboxes/network), and switched live between the agent and verifier phases.
-- **Streaming**: with `--stream`, Harbor syncs Claude Code and Codex trajectories over SSH as the agent works. It works for Dockerfile and image tasks, not Compose tasks. The Harbor viewer's browser VS Code isn't available, because sandboxes refuse SSH port forwarding.
+- **Streaming**: with `--stream`, Harbor syncs Claude Code and Codex trajectories over SSH as the agent works. The Harbor viewer's browser VS Code works too. Both work for Dockerfile and image tasks, not Compose tasks.
 
 Thunder allowlists match domains on TLS, so a task that needs plain `http://` to an allowed domain fails under `allowlist`. See [How domains are matched](/sandboxes/network#how-domains-are-matched).
 
@@ -51,6 +51,7 @@ Pass with `--ek key=value`:
 | `timing_sensitive` | Run in timing-sensitive sandboxes. Default `false`. |
 | `queue` | Wait in Thunder's queue for capacity instead of failing. Default `false`. |
 | `workspace` | Workspace name or `ws-` ID. Default: `TNR_WORKSPACE`, else `main`. |
+| `region` | Where sandboxes may run: a [region](/sandboxes/regions) such as `us`, `eu-west` or `jp`, or a list of them, such as `--ek 'region=["us","ca"]'`. Default: any region. |
 | `sandbox_name` | Name for the sandbox Harbor creates. Default: the trial's session ID. |
 | `sandbox_timeout_sec` | Sandbox lifetime. Default: none. |
 | `startup_timeout_sec`, `termination_timeout_sec` | How long to wait for a sandbox to start or stop. |
