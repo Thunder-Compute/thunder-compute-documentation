@@ -4,7 +4,7 @@ sidebarTitle: "Harbor"
 description: "Run Harbor evaluations on Thunder sandboxes."
 ---
 
-Thunder maintains a [fork of Harbor](https://github.com/Thunder-Compute/harbor) with a `thunder` environment. Set up your API token with the [Sandbox quickstart](/sandboxes/quickstart), then install the fork:
+Install Thunder's [Harbor fork](https://github.com/Thunder-Compute/harbor), after setting up your API token in the [quickstart](/sandboxes/quickstart):
 
 ```bash
 uv tool install "harbor[thunder] @ git+https://github.com/Thunder-Compute/harbor.git"
@@ -14,30 +14,6 @@ Pass `--env thunder` to any run:
 
 ```bash
 harbor run -d terminal-bench@2.0 -a claude-code -m <model> --env thunder --n-concurrent 32
-```
-
-## What runs where
-
-- **Dockerfile and image tasks** boot their image as the sandbox, so the agent and verifier run directly in it.
-- **Docker Compose tasks** run in a sandbox booted from Thunder's base VM, which has Docker: Harbor builds the task's services there and runs `docker compose up`.
-- **GPU tasks** get the task's `gpus` and `gpu_types` (`H100`, `A100XL`, `A100`, `A6000`, or `L40`), or the `gpu_type` you pass. Case, spaces, `-`, `_`, and a `GB` suffix don't matter, so `A100-80GB`, `a100_80gb`, and `A100 80G` are the same type. `A100`, `A100-80`, and `A100-80GB` mean the 80 GB `A100XL`; `A100-40` asks for the 40 GB card. If `gpu_types` lists several, the sandbox gets the first one Thunder offers, so `["B200", "H100"]` gets an `H100`; `gpu_type` overrides the list.
-- **Network policies** from the task (`no-network`, `allowlist`, `public`, per phase and per step) and from `--allow-agent-host` are applied as [sandbox network policies](/sandboxes/network), and switched live between the agent and verifier phases.
-- **Streaming**: with `--stream`, Harbor syncs Claude Code and Codex trajectories over SSH as the agent works. The Harbor viewer's browser VS Code works too. Both work for Dockerfile and image tasks, not Compose tasks.
-
-Thunder allowlists match domains on TLS, so a task that needs plain `http://` to an allowed domain fails under `allowlist`. See [How domains are matched](/sandboxes/network#how-domains-are-matched).
-
-## Sizing
-
-Harbor sizes the sandbox from the task's `cpus`, `memory_mb` and `storage_mb`, rounded up to whole GiB. A sandbox needs an even vCPU count of at least 4, at least 16 GiB of memory, and at least 18 GiB of storage. Harbor never raises a size to meet these: a task that asks for less fails with an error, so set `vm_cpus`, `vm_memory_mb` and `vm_storage_mb` to size the sandbox directly.
-
-With `--cpus request` or `--memory request`, the task's values are a request; otherwise Harbor also enforces them as hard limits. When a hard limit is smaller than the sandbox, Harbor runs the task's image as the only service of a Docker Compose project inside the sandbox, which applies the limit to the container. An existing sandbox (`sandbox_id`) with an image that is larger than a hard limit is refused.
-
-## Timing-sensitive tasks
-
-`--ek timing_sensitive=true` runs each task in a [timing-sensitive sandbox](/sandboxes/sandbox#timing-sensitive-sandboxes), for GPU benchmarks that need bare-metal timing. These sandboxes can't run Docker, so Harbor refuses Compose tasks and hard CPU or memory limits below the sandbox size. Run with `--cpus request --memory request`.
-
-```bash
-harbor run -p ./kernel-bench -a oracle --env thunder --ek timing_sensitive=true --cpus request --memory request
 ```
 
 ## Environment kwargs
@@ -51,7 +27,7 @@ Pass with `--ek key=value`:
 | `timing_sensitive` | Run in timing-sensitive sandboxes. Default `false`. |
 | `queue` | Wait in Thunder's queue for capacity instead of failing. Default `false`. |
 | `workspace` | Workspace name or `ws-` ID. Default: `TNR_WORKSPACE`, else `main`. |
-| `region` | Where sandboxes may run: a [region](/sandboxes/regions) such as `us`, `eu-west` or `jp`, or a list of them, such as `--ek 'region=["us","ca"]'`. Default: any region. |
+| `region` | Where sandboxes may run: a [region](/sandboxes/regions) such as `na` or `eu`, or a list of them, such as `--ek 'region=["na","eu"]'`. Default: any region. |
 | `sandbox_name` | Name for the sandbox Harbor creates. Default: the trial's session ID. |
 | `sandbox_timeout_sec` | Sandbox lifetime. Default: none. |
 | `startup_timeout_sec`, `termination_timeout_sec` | How long to wait for a sandbox to start or stop. |
@@ -61,4 +37,17 @@ Pass with `--ek key=value`:
 | `sandbox_id`, `existing_sandbox_name` | Run in an existing sandbox. Harbor won't terminate it. |
 | `registry_username`, `registry_password`, `registry_server` | Private registry credentials for the task image. |
 
-Sandboxes kept with `--no-delete` are billed until terminated, so pair it with `sandbox_timeout_sec`. See [pricing](https://www.thundercompute.com/pricing#sandboxes).
+## Supported features
+
+- **Dockerfile and image tasks**: the task image boots as the sandbox.
+- **Docker Compose tasks**: run with `docker compose up` in a sandbox booted from Thunder's base image.
+- **GPU tasks**: the task's `gpus` and `gpu_types` (`H100`, `A100XL`, `A100`, `A6000`, `L40`), or `gpu_type`. Names are normalized, so `A100-80GB` and `a100_80gb` both mean `A100XL`.
+- **Network policies**: `no-network`, `allowlist`, and `public`, per phase and per step, plus `--allow-agent-host`. Switched live between agent and verifier. Allowlists match domains over TLS only.
+- **Resource sizing**: from the task's `cpus`, `memory_mb`, and `storage_mb`. Minimum 4 vCPUs (even), 16 GiB memory, 18 GiB storage.
+- **Hard resource limits**: enforced by default, via Docker Compose inside the sandbox. `--cpus request` / `--memory request` treat them as requests instead.
+- **Timing-sensitive tasks**: `--ek timing_sensitive=true`, with `--cpus request --memory request`. No Compose tasks.
+- **Streaming**: `--stream` syncs Claude Code and Codex trajectories live, and the Harbor viewer's browser VS Code works. Not for Compose tasks.
+- **Existing sandboxes**: `sandbox_id` or `existing_sandbox_name`.
+- **Private registries**: `registry_*` kwargs.
+- **Queueing and regions**: `queue` and `region` kwargs.
+- **Keeping sandboxes**: `--no-delete`. They bill until terminated, so set `sandbox_timeout_sec`.

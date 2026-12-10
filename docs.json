@@ -65,16 +65,14 @@
             "group": "Sandboxes",
             "pages": [
               "sandboxes/quickstart",
-              "sandboxes/client",
               "sandboxes/images",
               "sandboxes/sandbox",
-              "sandboxes/regions",
               "sandboxes/running-commands",
               "sandboxes/network",
               "sandboxes/filesystem",
-              "sandboxes/snapshots",
               "sandboxes/harbor",
               "sandboxes/pricing",
+              "sandboxes/regions",
               "sandboxes/changelog"
             ]
           },
@@ -144,16 +142,14 @@
             "group": "Sandboxes",
             "pages": [
               "sandboxes/quickstart",
-              "sandboxes/client",
               "sandboxes/images",
               "sandboxes/sandbox",
-              "sandboxes/regions",
               "sandboxes/running-commands",
               "sandboxes/network",
               "sandboxes/filesystem",
-              "sandboxes/snapshots",
               "sandboxes/harbor",
               "sandboxes/pricing",
+              "sandboxes/regions",
               "sandboxes/changelog"
             ]
           },
@@ -223,16 +219,14 @@
             "group": "Sandboxes",
             "pages": [
               "sandboxes/quickstart",
-              "sandboxes/client",
               "sandboxes/images",
               "sandboxes/sandbox",
-              "sandboxes/regions",
               "sandboxes/running-commands",
               "sandboxes/network",
               "sandboxes/filesystem",
-              "sandboxes/snapshots",
               "sandboxes/harbor",
               "sandboxes/pricing",
+              "sandboxes/regions",
               "sandboxes/changelog"
             ]
           },
@@ -302,16 +296,14 @@
             "group": "Sandboxes",
             "pages": [
               "sandboxes/quickstart",
-              "sandboxes/client",
               "sandboxes/images",
               "sandboxes/sandbox",
-              "sandboxes/regions",
               "sandboxes/running-commands",
               "sandboxes/network",
               "sandboxes/filesystem",
-              "sandboxes/snapshots",
               "sandboxes/harbor",
               "sandboxes/pricing",
+              "sandboxes/regions",
               "sandboxes/changelog"
             ]
           },
@@ -388,6 +380,14 @@
   },
   "redirects": [
     {
+      "source": "/sandboxes/client",
+      "destination": "/sandboxes/quickstart"
+    },
+    {
+      "source": "/sandboxes/snapshots",
+      "destination": "/sandboxes/filesystem#snapshots"
+    },
+    {
       "source": "/cli-reference",
       "destination": "/cli/operations/authentication"
     },
@@ -410,7 +410,6 @@
       "destination": "/mcp-server/:slug*"
     },
     { "source": "/sandboxes", "destination": "/sandboxes/quickstart" },
-    { "source": "/sandboxes/python-sdk", "destination": "/sandboxes/sandbox" },
     {
       "source": "/api-reference/auth/:slug*",
       "destination": "/api-reference/authentication/:slug*"

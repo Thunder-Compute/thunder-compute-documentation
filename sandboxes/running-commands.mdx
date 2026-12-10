@@ -232,7 +232,7 @@ await server.terminate_async()
 
 A process ends when the program `exec` started exits, even if it started background jobs of its own, such as `sh -c "server &"`. Those keep running, and `wait()` doesn't wait for them; output they write more than about 2 seconds after the program exits isn't captured.
 
-For a service that should start with the sandbox, use the [image's command](/sandboxes/images#the-images-command) instead.
+For a service that should start with the sandbox, set `entrypoint` or `cmd` on [`Sandbox.create`](/sandboxes/sandbox) instead.
 
 ## Reattaching
 

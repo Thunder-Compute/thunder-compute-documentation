@@ -49,23 +49,24 @@ await sandbox.terminate_async()
 ```
 </CodeGroup>
 
-`create` returns once Thunder has accepted the sandbox, which may still be starting. Call `wait_until_ready` before the first command or file operation: it waits up to 5 minutes by default, and `timeout_sec=None` waits as long as it takes. It raises `SandboxTimeoutError` if the time runs out, and `SandboxFailedError` if the sandbox fails or stops instead. A sandbox [started from a snapshot](/sandboxes/snapshots#starting-sandboxes-from-a-snapshot) waits longer, while its disk is restored. If anything fails after Thunder accepted the sandbox, including your code cancelling the call, `create` stops the sandbox before raising, so a failed create doesn't leave one running.
+`create` returns once Thunder has accepted the sandbox, which may still be starting. Call `wait_until_ready` before the first command or file operation: it waits up to 5 minutes by default, and `timeout_sec=None` waits as long as it takes. It raises `SandboxTimeoutError` if the time runs out, and `SandboxFailedError` if the sandbox fails or stops instead. A sandbox [started from a snapshot](/sandboxes/filesystem#starting-a-sandbox-from-a-snapshot) waits longer, while its disk is restored. If anything fails after Thunder accepted the sandbox, including your code cancelling the call, `create` stops the sandbox before raising, so a failed create doesn't leave one running.
 
 | Argument | Default | Meaning |
 | --- | --- | --- |
-| `image` | Thunder's base Ubuntu image | An [`Image`](/sandboxes/images): a registry image, a Dockerfile, or a [snapshot](/sandboxes/snapshots). |
-| `entrypoint`, `cmd`, `workdir`, `restart` | The image's | The [image's command](/sandboxes/images#the-images-command), overridden for this sandbox. |
+| `image` | Thunder's base Ubuntu image | An [`Image`](/sandboxes/images): a registry image, a Dockerfile, or a [snapshot](/sandboxes/filesystem#snapshots). |
+| `entrypoint`, `cmd`, `workdir`, `restart` | The image's | Override the image's `ENTRYPOINT`, `CMD`, and `WORKDIR`, as `docker run` does. `restart` (`RestartPolicy.NO`, `TO_EXIT`, `ALWAYS`) reruns the command when it exits. |
 | `name` | The sandbox's ID | A label, unique among the organization's live sandboxes. |
 | `env` | None | Environment variables, on top of the image's `ENV`, for the image's command and every `exec`. |
 | `timeout_sec` | `300` | The sandbox's lifetime, in whole seconds. `None` for no limit. |
 | `cpu`, `memory_gib`, `storage_gib` | `4`, `32`, `50` | Whole vCPUs, GiB of memory, GiB of disk. |
 | `gpu_type`, `gpu_count` | `GPUType.NONE`, `0` | GPUs. A GPU type needs a count of 1, 2, 4, or 8. |
 | `timing_sensitive` | `False` | Run on [dedicated hardware](#timing-sensitive-sandboxes). |
+| `cohort` | None | A name that groups [timing-sensitive](#timing-sensitive-sandboxes) sandboxes onto the same hardware. Implies `timing_sensitive=True`. New in v1.0.1. |
 | `queue` | `False` | [Wait for capacity](#queueing) instead of failing. |
-| `region` | Any region | [Where the sandbox may run](#regions): one region, such as `"us"` or `"eu-west"`, or a list of them. |
+| `region` | Any region | [Where the sandbox may run](/sandboxes/regions): one region, such as `"na"` or `"eu"`, or a list of them. |
 | `block_network`, `outbound_cidr_allowlist`, `outbound_domain_allowlist` | Open | The [outbound network policy](/sandboxes/network). |
 | `workspace` | `TNR_WORKSPACE`, else `main` | A workspace name or `ws-` ID. |
-| `client` | `Client.default()` | The [client](/sandboxes/client) to use. |
+| `client` | `Client.default()` | The client to use. Default: credentials from `TNR_API_TOKEN` or `tnr login`. |
 
 ## Resources
 
@@ -223,24 +224,6 @@ await sandbox.terminate_async()  # also cancels it while queued
 
 A queued sandbox can wait for a long time, so wait for it with `timeout_sec=None`, as above.
 
-## Regions
-
-By default, a sandbox runs wherever Thunder has capacity. `region` limits where it may run: one region, such as `"us"`, `"eu-west"` or `"jp"`, or a list of them. Asking for a region changes the price. See [Regions](/sandboxes/regions) for every region and its pricing.
-
-<CodeGroup>
-```python Python
-sandbox = thunder.Sandbox.create(region=["us", "ca"], timeout_sec=300)
-print(sandbox.region)  # ('ca', 'us')
-sandbox.terminate()
-```
-
-```python Python (async)
-sandbox = await thunder.Sandbox.create_async(region=["us", "ca"], timeout_sec=300)
-print(sandbox.region)  # ('ca', 'us')
-await sandbox.terminate_async()
-```
-</CodeGroup>
-
 ## Timing-sensitive sandboxes
 
 A regular sandbox is a microVM with virtualized GPUs. With `timing_sensitive=True`, the image runs as a gVisor container on dedicated hardware instead, with its GPUs passed through, so kernel timings match bare metal from run to run. Use it to benchmark GPU code at the level of individual CUDA calls. Most workloads don't need it.
@@ -273,8 +256,10 @@ What differs from a regular sandbox:
 - It can't run Docker, so no Docker Compose either.
 - Every resource is billed at 1.5 times the standard [sandbox rates](https://www.thundercompute.com/pricing#sandboxes).
 
+To compare timings across sandboxes, pass the same `cohort` to each: every live sandbox in a cohort runs on the same CPU and GPU models, configured alike (new in v1.0.1).
+
 Commands, files, network policies, tunnels, SSH, lifetimes, and queueing work the same in both. `sandbox.info.timing_sensitive` says which kind a sandbox is.
 
 ## Connecting with SSH
 
-The SDK runs commands and moves files for you, but you can also log in with your own `ssh`, through a [tunnel](/sandboxes/network#tunnels-to-a-port) to the sandbox's port 22. `sandbox.network.ssh_credential()` returns the key and certificate to use, and `python -m thunder_sandbox.tunnel` is the `ProxyCommand`. See [SSH](/sandboxes/network#ssh).
+The SDK runs commands and moves files for you, but you can also log in with your own `ssh`, through a [tunnel](/sandboxes/network#tunnels) to the sandbox's port 22. `sandbox.network.ssh_credential()` returns the key and certificate to use, and `python -m thunder_sandbox.tunnel` is the `ProxyCommand`. See [SSH](/sandboxes/network#ssh).

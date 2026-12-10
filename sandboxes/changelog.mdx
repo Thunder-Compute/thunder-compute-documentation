@@ -15,15 +15,15 @@ pip install "thunder-sandbox==1.0.0"
 <Update label="December 9, 2026" description="SDK 1.0.0" tags={["SDK", "Breaking"]}>
   **A restructured SDK.** Sandboxes created with 1.0 boot their image as a VM with its own systemd, unless they are timing-sensitive. Every method that does I/O has a blocking form and an `_async` form, and the docs show both: start with the [quickstart](/sandboxes/quickstart).
 
-  - `Sandbox.create(region=...)` limits where a sandbox runs, to one region such as `"us"`, `"eu-west"` or `"jp"`, or a list of them. `sandbox.region` reads them back as a tuple. See [Regions](/sandboxes/regions).
-  - `get_pricing` returns the timing-sensitive, broad-region and narrow-region multipliers, and `sandbox.get_price_per_second()` applies them. See [Pricing](/sandboxes/client#pricing).
+  - `Sandbox.create(region=...)` limits where a sandbox runs, to one region such as `"na"` or `"eu"`, or a list of them. `sandbox.region` reads them back as a tuple. See [Regions](/sandboxes/regions).
+  - `get_pricing` returns the timing-sensitive, broad-region and narrow-region multipliers, and `sandbox.get_price_per_second()` applies them. See [Regions](/sandboxes/regions#pricing).
   - `sandbox.network` reads the outbound policy and replaces it live. See [Network](/sandboxes/network).
-  - `sandbox.network.connect(port)` opens a `Tunnel`, a TCP connection to any port in the sandbox through Thunder, without exposing the port. It rides out network failures of up to about four and a half minutes. See [Tunnels](/sandboxes/network#tunnels-to-a-port).
+  - `sandbox.network.connect(port)` opens a `Tunnel`, a TCP connection to any port in the sandbox through Thunder, without exposing the port. It rides out network failures of up to about four and a half minutes. See [Tunnels](/sandboxes/network#tunnels).
   - `sandbox.network.ssh_credential()` returns an `SSHCredential` for your own `ssh`, and `python -m thunder_sandbox.tunnel` is its `ProxyCommand`. See [SSH](/sandboxes/network#ssh).
   - `sandbox.filesystem.start_upload` and `start_download` copy in the background and return a `Transfer`: `wait()` waits for it, and `progress` reports a `TransferPhase` and byte counts. `upload` and `download` return once the copy has finished. See [Background transfers](/sandboxes/filesystem#background-transfers).
-  - `sandbox.filesystem.snapshot()` snapshots a running sandbox's filesystem, `Snapshot` follows it, and `Image.from_snapshot` starts new sandboxes from it. See [Snapshots](/sandboxes/snapshots).
+  - `sandbox.filesystem.snapshot()` snapshots a running sandbox's filesystem, `Snapshot` follows it, and `Image.from_snapshot` starts new sandboxes from it. See [Snapshots](/sandboxes/filesystem#snapshots).
   - `exec` gains `group` and `Process.resize`. On sandboxes created with 1.0, it also gains `stdin=True`, `umask`, and `grace_period_sec`, its `timeout_sec` is enforced in the sandbox, and terminal processes survive lost connections. `get_process` reattaches from any client. See [Running commands](/sandboxes/running-commands).
-  - On sandboxes created with 1.0, `upload` takes a `user` and `group` to own what it writes. See [Filesystem](/sandboxes/filesystem#ownership).
+  - On sandboxes created with 1.0, `upload` takes a `user` and `group` to own what it writes. See [Filesystem](/sandboxes/filesystem#uploading-files).
   - `Sandbox.create` overrides the image's `entrypoint`, `cmd`, and `workdir`, and takes a `restart` policy. `get_command` reads the image's command. See [Images](/sandboxes/images).
   - Out-of-range resources name the allowed range in the error.
 

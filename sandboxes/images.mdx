@@ -1,11 +1,17 @@
 ---
 title: "Images"
-description: "Boot a sandbox from a registry image, a Dockerfile, or a snapshot, and control the command it runs."
+description: "Boot a sandbox from a registry image, a Dockerfile, or a snapshot."
 ---
 
-An `Image` is a recipe: a registry reference, a local directory with a `Dockerfile`, or a [snapshot](#snapshots) of a sandbox. Making one does nothing. `Sandbox.create` hands the recipe to Thunder, which builds or pulls it the first time and reuses the result after that.
+## Supported base images
 
-Without an `image`, a sandbox boots Thunder's base image: a minimal Ubuntu 24.04 with Docker installed. It has no Python, so pass an image for anything beyond shell tools and containers. Thunder builds the base image for your workspace like any other, so the first sandbox without an image takes longer to start.
+A sandbox boots its image as a microVM, with the image's systemd as PID 1.
+
+| Base distribution | Supported |
+| --- | --- |
+| Debian, Ubuntu, Fedora, CentOS Stream, Rocky Linux, AlmaLinux, Arch Linux, openSUSE | Yes, including images built on them (`python:*`, `node:*`, `nvidia/cuda:*`) |
+| Alpine, distroless | Only in [timing-sensitive](/sandboxes/sandbox#timing-sensitive-sandboxes) sandboxes |
+| No `image` passed | Thunder's base image: Ubuntu 24.04 with Docker, no Python |
 
 ## Registry images
 
@@ -14,7 +20,7 @@ Without an `image`, a sandbox boots Thunder's base image: a minimal Ubuntu 24.04
 import thunder_sandbox as thunder
 
 public = thunder.Image.from_registry("python:3.12-slim")
-pinned = thunder.Image.from_registry("ghcr.io/acme/app@sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945")
+pinned = thunder.Image.from_registry("ghcr.io/acme/app@sha256:4f53cda1...")
 private = thunder.Image.from_registry(
     "registry.example.com/team/app:2.1",
     username="robot$ci",
@@ -22,14 +28,13 @@ private = thunder.Image.from_registry(
 )
 
 sandbox = thunder.Sandbox.create(image=public, timeout_sec=300)
-sandbox.terminate()
 ```
 
 ```python Python (async)
 import thunder_sandbox as thunder
 
 public = thunder.Image.from_registry("python:3.12-slim")
-pinned = thunder.Image.from_registry("ghcr.io/acme/app@sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945")
+pinned = thunder.Image.from_registry("ghcr.io/acme/app@sha256:4f53cda1...")
 private = thunder.Image.from_registry(
     "registry.example.com/team/app:2.1",
     username="robot$ci",
@@ -37,212 +42,63 @@ private = thunder.Image.from_registry(
 )
 
 sandbox = await thunder.Sandbox.create_async(image=public, timeout_sec=300)
-await sandbox.terminate_async()
 ```
 </CodeGroup>
 
-`username` and `password` go together, and Thunder uses them only to pull that image. They aren't part of the recipe, so two images with the same URL are equal however they authenticate, and an image's `repr` never shows its credentials.
+- Tags resolve to a digest on every `create`. Pin `@sha256:...` for identical sandboxes.
+- `username` and `password` are used only to pull this image.
 
-Thunder resolves a tag to its digest on every `create`, so a new push to `:latest` reaches the next sandbox. Pin a digest (`@sha256:...`) when every sandbox must run exactly the same bits.
-
-## Dockerfiles
-
-`Image.from_dockerfile` takes a directory containing a `Dockerfile`. The directory is the build context, filtered by its `.dockerignore`, up to 5 GiB and 100,000 entries. The context must finish uploading within 45 minutes, about 2 MB/s for a 5 GiB one; otherwise `create` raises `SandboxTimeoutError`, saying the image upload expired.
-
-```text
-env/
-├── Dockerfile
-├── .dockerignore
-└── requirements.txt
-```
-
-```dockerfile env/Dockerfile
-FROM python:3.12-slim
-COPY requirements.txt /tmp/
-RUN pip install --no-cache-dir -r /tmp/requirements.txt
-WORKDIR /app
-```
+## Dockerfile builds
 
 <CodeGroup>
 ```python Python
-image = thunder.Image.from_dockerfile("./env")
+image = thunder.Image.from_dockerfile(
+    "./env",  # directory containing the Dockerfile
+    registry_host="ghcr.io",  # optional: credentials for a private FROM image
+    registry_username="acme-bot",
+    registry_password=os.environ["GHCR_TOKEN"],
+)
 sandbox = thunder.Sandbox.create(image=image, timeout_sec=600)
-sandbox.wait_until_ready()
-
-p = sandbox.exec("pip", "list")
-print(p.stdout.read())
-
-sandbox.terminate()
+sandbox.wait_until_ready()  # raises SandboxFailedError if the build fails
 ```
 
 ```python Python (async)
-image = thunder.Image.from_dockerfile("./env")
+image = thunder.Image.from_dockerfile(
+    "./env",  # directory containing the Dockerfile
+    registry_host="ghcr.io",  # optional: credentials for a private FROM image
+    registry_username="acme-bot",
+    registry_password=os.environ["GHCR_TOKEN"],
+)
 sandbox = await thunder.Sandbox.create_async(image=image, timeout_sec=600)
-await sandbox.wait_until_ready_async()
-
-p = await sandbox.exec_async("pip", "list")
-print(await p.stdout.read_async())
-
-await sandbox.terminate_async()
+await sandbox.wait_until_ready_async()  # raises SandboxFailedError if the build fails
 ```
 </CodeGroup>
 
-The SDK reads the context at each `create`, so edits to the directory are picked up the next time. It uploads the context only when Thunder hasn't built that exact recipe. A build that fails fails the sandbox: `wait_until_ready` raises `SandboxFailedError` with the build's error.
+| Limit | Value |
+| --- | --- |
+| Build context | The directory, filtered by `.dockerignore` |
+| Context size | 5 GiB, 100,000 entries |
+| Context upload | 45 minutes, else `SandboxTimeoutError` |
+| Registry credentials | Sent only to `registry_host` |
 
-If the `FROM` image is in a private registry, pass that registry's credentials. They are offered only to `registry_host`, never to any other registry the build pulls from:
-
-<CodeGroup>
-```python Python
-image = thunder.Image.from_dockerfile(
-    "./env",
-    registry_host="ghcr.io",
-    registry_username="acme-bot",
-    registry_password=os.environ["GHCR_TOKEN"],
-)
-```
-
-```python Python (async)
-# Making an Image does no I/O, so there is nothing to await.
-image = thunder.Image.from_dockerfile(
-    "./env",
-    registry_host="ghcr.io",
-    registry_username="acme-bot",
-    registry_password=os.environ["GHCR_TOKEN"],
-)
-```
-</CodeGroup>
-
-## Caching
-
-Thunder builds each recipe once per organization: a registry image once per digest, a Dockerfile once per set of build-context contents. A recipe already built, in any workspace, is ready at once. The first sandbox from a new recipe waits for the build or import. `create` returns at once, with the sandbox's status `BUILDING`; the sandbox already counts against your sandbox limit. `wait_until_ready` waits for the build first, then applies its `timeout_sec` to booting. Sandboxes started from the same new recipe at the same time share one build.
-
-Images have no IDs to manage, except snapshots. Thunder may remove a built image once no sandbox uses it, and builds it again the next time a sandbox needs it. `sandbox.image_id` reports which build a sandbox runs.
-
-## Snapshots
-
-`Image.from_snapshot` starts a sandbox from a [snapshot](/sandboxes/snapshots) of another sandbox's filesystem. It takes the ID `sandbox.filesystem.snapshot()` returned, or a `Snapshot`.
+## Snapshot images
 
 <CodeGroup>
 ```python Python
-image = thunder.Image.from_snapshot("snap-0123456789abcdef")
+image = thunder.Image.from_snapshot("snap-0123456789abcdef")  # ID or Snapshot
 sandbox = thunder.Sandbox.create(image=image, timeout_sec=900)
-sandbox.terminate()
 ```
 
 ```python Python (async)
-image = thunder.Image.from_snapshot("snap-0123456789abcdef")
+image = thunder.Image.from_snapshot("snap-0123456789abcdef")  # ID or Snapshot
 sandbox = await thunder.Sandbox.create_async(image=image, timeout_sec=900)
-await sandbox.terminate_async()
 ```
 </CodeGroup>
 
-The sandbox boots the snapshot's image with the snapshot's files restored, and runs the snapshot's image command unless `create` overrides it. `create` first waits for the snapshot to be taken, as for an image build, and raises `SandboxFailedError` if it failed. The sandbox gets at least the snapshotted sandbox's `storage_gib`, in the snapshot's workspace, and its first start takes longer while its disk is restored. A malformed ID raises `InvalidRequestError` at once; the API refuses a restore it doesn't support. See [Starting sandboxes from a snapshot](/sandboxes/snapshots#starting-sandboxes-from-a-snapshot).
+See [Snapshots](/sandboxes/filesystem#snapshots).
 
-## Which images work
+## Image caching
 
-A sandbox boots its image as a microVM, with the image's own systemd as PID 1. That needs a distribution Thunder can boot: Debian, Ubuntu, Fedora, CentOS Stream, Rocky Linux, AlmaLinux, Arch Linux, or openSUSE. Images built on these, such as `python:*`, `node:*` and `nvidia/cuda:*`, work. Alpine and distroless images don't boot as a VM; a [timing-sensitive](/sandboxes/sandbox#timing-sensitive-sandboxes) sandbox runs any image.
-
-## The image's command
-
-The image's `ENTRYPOINT` and `CMD` start when the sandbox does, as root, in its `WORKDIR`, with its `ENV` plus the sandbox's `env`. The sandbox doesn't depend on the command: it stays up after the command exits, until you terminate it or its lifetime ends. If the image has no command, nothing runs and the sandbox just stays up.
-
-`Sandbox.create` overrides any of these for one sandbox, as `docker run` does. The image itself never changes.
-
-| Argument | Effect |
-| --- | --- |
-| `entrypoint` | Replaces `ENTRYPOINT`. Replacing it also clears the image's `CMD`, unless you pass `cmd`. |
-| `cmd` | Replaces `CMD`. |
-| `workdir` | Replaces `WORKDIR`. It must be absolute. It is also where `exec` runs by default. |
-| `restart` | Whether the command runs again after it ends. |
-
-Leave an argument out (or pass `None`) to keep the image's value. Pass an empty list to clear it, so `entrypoint=[], cmd=[]` runs nothing.
-
-`restart` takes a `RestartPolicy`:
-
-| Policy | The command runs |
-| --- | --- |
-| `NO` (default) | At most once. It doesn't run again when it exits, or after the sandbox restarts. |
-| `TO_EXIT` | Until it exits on its own. If a run is interrupted or killed by a signal, such as by the OOM killer, it runs again. Once it exits with any code, it stops. |
-| `ALWAYS` | Again after every exit. Reruns wait 1 second, doubling up to 60, and the wait resets after a run that lasted a minute. |
-
-### Reading the command
-
-`sandbox.get_command()` returns an `ImageCommand`, or `None` if nothing runs. It reads like a [process](/sandboxes/running-commands): `stdout`, `stderr`, `state`, `returncode`, `exit_reason`, `wait()`. It is read-only, so it can't take stdin or be terminated. Its output is kept for the sandbox's life, as one stream across every run, as `docker logs` shows it. The sandbox keeps the first 1 GiB of each stream.
-
-<CodeGroup>
-```python Python
-sandbox = thunder.Sandbox.create(
-    image=thunder.Image.from_registry("python:3.12-slim"),
-    entrypoint=["python3", "-m", "http.server", "8000"],
-    workdir="/srv",
-    restart=thunder.RestartPolicy.ALWAYS,
-    timeout_sec=600,
-)
-sandbox.wait_until_ready()
-
-command = sandbox.get_command()
-print(command.entrypoint, command.workdir, command.restart, command.state)
-
-p = sandbox.exec("python3", "-c", "import urllib.request as u; print(u.urlopen('http://localhost:8000').status)")
-print(p.stdout.read())
-
-sandbox.terminate()
-```
-
-```python Python (async)
-sandbox = await thunder.Sandbox.create_async(
-    image=thunder.Image.from_registry("python:3.12-slim"),
-    entrypoint=["python3", "-m", "http.server", "8000"],
-    workdir="/srv",
-    restart=thunder.RestartPolicy.ALWAYS,
-    timeout_sec=600,
-)
-await sandbox.wait_until_ready_async()
-
-command = await sandbox.get_command_async()
-print(command.entrypoint, command.workdir, command.restart, command.state)
-
-p = await sandbox.exec_async("python3", "-c", "import urllib.request as u; print(u.urlopen('http://localhost:8000').status)")
-print(await p.stdout.read_async())
-
-await sandbox.terminate_async()
-```
-</CodeGroup>
-
-The server can take a moment to start listening, so production code should retry its first request.
-
-Under `ALWAYS`, the command's `state` is `RUNNING`, or `STARTING` while it waits to run again, and `returncode` and `exit_reason` describe the last exit. It is `ENDED` only once the sandbox stops. A command that exits under `NO` ends like any process:
-
-<CodeGroup>
-```python Python
-sandbox = thunder.Sandbox.create(
-    image=thunder.Image.from_registry("python:3.12-slim"),
-    cmd=["python3", "-c", "print('setup done')"],
-    timeout_sec=300,
-)
-sandbox.wait_until_ready()
-
-command = sandbox.get_command()
-print("exit code:", command.wait())
-print(command.stdout.read(), end="")
-
-sandbox.terminate()
-```
-
-```python Python (async)
-sandbox = await thunder.Sandbox.create_async(
-    image=thunder.Image.from_registry("python:3.12-slim"),
-    cmd=["python3", "-c", "print('setup done')"],
-    timeout_sec=300,
-)
-await sandbox.wait_until_ready_async()
-
-command = await sandbox.get_command_async()
-print("exit code:", await command.wait_async())
-print(await command.stdout.read_async(), end="")
-
-await sandbox.terminate_async()
-```
-</CodeGroup>
-
-Images that start a server, including ones that inherit their command from a base image, start it in every sandbox. Pass `entrypoint=[], cmd=[]` to boot one without its command.
+- Images are built once per organization and reused across workspaces: registry images per digest, Dockerfiles per build-context contents.
+- The first sandbox from a new image is `BUILDING` until the build finishes. Concurrent creates share one build.
+- Built images are cached, but retention isn't guaranteed: an unused image may be removed and rebuilt on next use. To keep a filesystem, [snapshot](/sandboxes/filesystem#snapshots) it.
