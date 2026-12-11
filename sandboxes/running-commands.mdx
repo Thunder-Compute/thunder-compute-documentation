@@ -3,7 +3,7 @@ title: "Running commands"
 description: "Run processes in a sandbox, stream their output, feed them input, and reattach from anywhere."
 ---
 
-`sandbox.exec` starts a process and returns a `Process` as soon as it has started. The process runs in the sandbox, not in your program: it keeps running if your connection drops, and any client can find it again by its ID.
+`sandbox.exec` starts a process and returns a `Process` as soon as it has started. The process runs in the sandbox, so it keeps running if your connection drops, and any client can find it again by its ID.
 
 `create` returns before the sandbox has started. `exec` waits up to five minutes for it to start; call `wait_until_ready` first to choose how long to wait, and to find out about a failed start before running anything.
 
@@ -84,7 +84,7 @@ Arguments are subject to Linux's limits: 128 KiB for one argument, and about 2 M
 
 A process that couldn't start exits like it would in a shell: 127 if the program wasn't found. It exits 126 if it couldn't run for another reason (not executable, an unknown user or group, a missing `workdir`, or arguments over Linux's limits). The reason is on stderr.
 
-A failing command is not an exception. Check the exit code:
+A failing command doesn't raise an exception, so check the exit code:
 
 <CodeGroup>
 ```python Python
@@ -196,7 +196,7 @@ print(await p.wait_async(), p.exit_reason)  # 137 ExitReason.TERMINATED
 
 ## Background processes
 
-Since `exec` returns once the process starts, a long-running server is just a process you don't wait for. Leave its output uncaptured if nobody will read it:
+To run a server, start it with `exec` and don't wait on it. Skip capturing its output if nobody will read it:
 
 <CodeGroup>
 ```python Python

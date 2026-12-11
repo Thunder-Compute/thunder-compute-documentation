@@ -21,7 +21,7 @@ If you use the Thunder CLI, `tnr login` works too: the SDK reads the CLI's crede
 
 ## 2. Run a command
 
-Every call that does I/O comes in two forms: `x()` blocks, and `await x_async()` doesn't. Pick the tab that matches your code; both behave the same.
+Every call has a blocking form and an `_async` form. Use the tab that matches your code.
 
 <CodeGroup>
 ```python Python
@@ -64,17 +64,15 @@ asyncio.run(main())
 ```
 </CodeGroup>
 
-`Sandbox.create` returns as soon as Thunder accepts the sandbox, and `wait_until_ready` waits for it to start. `exec` then runs `python3` directly, with no shell. `timeout_sec=900` stops the sandbox 15 minutes after it starts, even if your script never reaches `terminate()`. Terminating a sandbox destroys its files, so download anything you need first.
+`timeout_sec=900` stops the sandbox after 15 minutes, even if your script never reaches `terminate()`.
 
-## 3. Add a GPU and files
+## 3. Create a GPU sandbox
+
+Pass a GPU type and count to `create`:
 
 <CodeGroup>
 ```python Python
-import pathlib
-
 import thunder_sandbox as thunder
-
-pathlib.Path("run.sh").write_text("nvidia-smi --query-gpu=name --format=csv,noheader\n")
 
 sandbox = thunder.Sandbox.create(
     image=thunder.Image.from_registry("nvidia/cuda:12.4.1-base-ubuntu22.04"),
@@ -83,9 +81,8 @@ sandbox = thunder.Sandbox.create(
     timeout_sec=900,
 )
 sandbox.wait_until_ready()
-sandbox.filesystem.upload("run.sh", "/work/run.sh")
 
-p = sandbox.exec("sh", "/work/run.sh")
+p = sandbox.exec("nvidia-smi", "-L")
 print(p.stdout.read(), end="")
 
 sandbox.terminate()
@@ -93,11 +90,8 @@ sandbox.terminate()
 
 ```python Python (async)
 import asyncio
-import pathlib
 
 import thunder_sandbox as thunder
-
-pathlib.Path("run.sh").write_text("nvidia-smi --query-gpu=name --format=csv,noheader\n")
 
 
 async def main():
@@ -108,9 +102,8 @@ async def main():
         timeout_sec=900,
     )
     await sandbox.wait_until_ready_async()
-    await sandbox.filesystem.upload_async("run.sh", "/work/run.sh")
 
-    p = await sandbox.exec_async("sh", "/work/run.sh")
+    p = await sandbox.exec_async("nvidia-smi", "-L")
     print(await p.stdout.read_async(), end="")
 
     await sandbox.terminate_async()
@@ -120,19 +113,10 @@ asyncio.run(main())
 ```
 </CodeGroup>
 
-`upload` returns once the file is in place, and raises if the copy failed. To copy in the background and follow its progress, use `start_upload`. See [Filesystem](/sandboxes/filesystem).
-
-## How sandboxes run
-
-A sandbox boots its image as a Firecracker microVM, with the image's own systemd as PID 1, so Docker, services, and anything else that needs a full Linux system work inside it. Commands and file operations run as `root` unless you choose a user. A [timing-sensitive](/sandboxes/sandbox#timing-sensitive-sandboxes) sandbox runs the image as a gVisor container instead, on dedicated hardware.
-
 ## Next steps
 
-<CardGroup cols={2}>
-  <Card title="Images" href="/sandboxes/images">Registry images, Dockerfiles, and the image's command.</Card>
-  <Card title="Sandbox" href="/sandboxes/sandbox">Resources, lifetime, queueing, and finding sandboxes.</Card>
-  <Card title="Regions" href="/sandboxes/regions">Where a sandbox may run, and what each choice costs.</Card>
-  <Card title="Running commands" href="/sandboxes/running-commands">Streams, stdin, terminals, timeouts, and reattaching.</Card>
-  <Card title="Network" href="/sandboxes/network">Outbound policies, tunnels to ports, and SSH.</Card>
-  <Card title="Filesystem" href="/sandboxes/filesystem">Copy files in and out, and snapshot a sandbox to start new ones from.</Card>
+<CardGroup cols={3}>
+  <Card title="Images" href="/sandboxes/images">Boot from a registry image, a Dockerfile, or a snapshot.</Card>
+  <Card title="Sandboxes" href="/sandboxes/sandbox">Resources, lifetime, and queueing.</Card>
+  <Card title="Running commands" href="/sandboxes/running-commands">Stream output, write to stdin, and set timeouts.</Card>
 </CardGroup>

@@ -1,9 +1,9 @@
 ---
-title: "Sandbox"
+title: "Sandboxes"
 description: "Create sandboxes, size them, bound their lifetime, and find them again from any process."
 ---
 
-A `Sandbox` is a handle on one sandbox. The sandbox lives in Thunder, not in your process: any number of handles, in any number of processes, can address it by its ID, and a handle holds nothing a fresh one can't fetch again.
+A `Sandbox` object is a handle on one sandbox. The sandbox itself runs in Thunder, so any number of handles, from any number of processes, can refer to it by ID.
 
 ## Creating a sandbox
 
@@ -106,7 +106,7 @@ await sandbox.terminate_async()
 
 ## Lifetime
 
-A sandbox runs until you call `terminate()` or its `timeout_sec` runs out, whichever comes first. The lifetime counts from when the sandbox becomes ready, so time spent starting or in the queue doesn't use it up. Thunder enforces it, so it holds even if your process crashes; leave it set unless something else is sure to terminate the sandbox. `sandbox.info.expires_at` says when it ends.
+A sandbox runs until you call `terminate()` or its `timeout_sec` runs out, whichever comes first. The lifetime counts from when the sandbox becomes ready, so time spent starting or in the queue doesn't use it up. Thunder enforces it, so it holds even if your process crashes. Leave it set unless something else will reliably terminate the sandbox. `sandbox.info.expires_at` says when it ends.
 
 Terminating a sandbox destroys it and its files. The sandbox's status moves through these values:
 
@@ -124,7 +124,7 @@ A handle's `status`, `queued`, and `info` are as last read from the API. `refres
 
 ## Finding sandboxes
 
-Everything about a sandbox lives in Thunder, so another process, or another machine with access to the workspace, can pick it up by ID and carry on: run commands, read files, reattach to [processes](/sandboxes/running-commands#reattaching), or terminate it.
+Any process or machine with access to the workspace can look up a sandbox by ID to run commands, read files, reattach to [processes](/sandboxes/running-commands#reattaching), or terminate it.
 
 <CodeGroup>
 ```python Python
@@ -154,9 +154,9 @@ failed = [s async for s in thunder.Sandbox.list_async(status=thunder.SandboxStat
 
 `from_id` finds a sandbox in any workspace you can access. `from_name` and `list` look in one workspace: `workspace`, else `TNR_WORKSPACE`, else `main`. `list` takes `status="active"` (the default), `"all"`, or one `SandboxStatus`, and fetches 100 at a time as your loop reaches them.
 
-Store IDs, not names. A name is a label: it is unique only among live sandboxes, and is released when the sandbox stops, so a name can later belong to a different sandbox.
+Store IDs rather than names. A name is unique only among live sandboxes and is released when the sandbox stops, so the same name can later belong to a different sandbox.
 
-A name is still useful to make creation safe to retry. If a `create` is interrupted and you can't tell whether Thunder accepted it, look the name up. That is a `ConnectionError`, or a `ServiceUnavailableError` from a `queue=True` create, which Thunder may have recorded and kept in its queue:
+Names are still useful for making creation safe to retry. If `create` raises `ConnectionError`, or `ServiceUnavailableError` with `queue=True`, Thunder may have accepted the sandbox anyway. Look up the name before creating it again:
 
 <CodeGroup>
 ```python Python
@@ -226,7 +226,7 @@ A queued sandbox can wait for a long time, so wait for it with `timeout_sec=None
 
 ## Timing-sensitive sandboxes
 
-A regular sandbox is a microVM with virtualized GPUs. With `timing_sensitive=True`, the image runs as a gVisor container on dedicated hardware instead, with its GPUs passed through, so kernel timings match bare metal from run to run. Use it to benchmark GPU code at the level of individual CUDA calls. Most workloads don't need it.
+A regular sandbox is a microVM with virtualized GPUs. With `timing_sensitive=True`, the image runs as a gVisor container on dedicated hardware with its GPUs passed through, so kernel timings match bare metal from run to run. Use it to benchmark GPU code at the level of individual CUDA calls. Most workloads don't need it.
 
 <CodeGroup>
 ```python Python
@@ -252,7 +252,7 @@ sandbox = await thunder.Sandbox.create_async(
 
 What differs from a regular sandbox:
 
-- It needs an `image`, and runs any image: there is no systemd and no boot.
+- It needs an `image`, and can run any image since there's no systemd or boot step.
 - It can't run Docker, so no Docker Compose either.
 - Every resource is billed at 1.5 times the standard [sandbox rates](https://www.thundercompute.com/pricing#sandboxes).
 
