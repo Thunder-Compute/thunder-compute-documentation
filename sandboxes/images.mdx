@@ -99,6 +99,7 @@ See [Snapshots](/sandboxes/filesystem#snapshots).
 
 ## Image caching
 
-- Images are built once per organization and reused across workspaces: registry images per digest, Dockerfiles per build-context contents.
+- Images are built once per organization and reused across workspaces. Registry images are cached by digest.
+- Dockerfile builds are cached layer by layer, so a change only rebuilds the layers from that step on. Put the steps that change most often (like copying in your code) as late in the Dockerfile as you can to get the most cache hits.
 - The first sandbox from a new image is `BUILDING` until the build finishes. Concurrent creates share one build.
-- Built images are cached, but retention isn't guaranteed: an unused image may be removed and rebuilt on next use. To keep a filesystem, [snapshot](/sandboxes/filesystem#snapshots) it.
+- Retention isn't guaranteed. An unused image may be removed and rebuilt the next time it's used. To keep a filesystem, [snapshot](/sandboxes/filesystem#snapshots) it.
