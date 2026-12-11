@@ -1,0 +1,229 @@
+---
+title: "Filesystem"
+description: "Copy files into and out of a sandbox, and snapshot its filesystem."
+---
+
+`sandbox.filesystem` copies files between your machine and a sandbox, and snapshots the sandbox's filesystem.
+
+## File transfers
+
+Transfers work like `docker cp`. A sandbox's files are deleted when it terminates: download them first, or [snapshot](#snapshots) the sandbox.
+
+### Uploading files
+
+<CodeGroup>
+```python Python
+sandbox.filesystem.upload("./project", "/workspace/project")
+sandbox.filesystem.upload("./project", "/srv/app", contents_only=True)
+sandbox.filesystem.upload("./site", "/srv/site", user="www-data", group="www-data")
+```
+
+```python Python (async)
+await sandbox.filesystem.upload_async("./project", "/workspace/project")
+await sandbox.filesystem.upload_async("./project", "/srv/app", contents_only=True)
+await sandbox.filesystem.upload_async("./site", "/srv/site", user="www-data", group="www-data")
+```
+</CodeGroup>
+
+| Parameter | Default | Description |
+| --- | --- | --- |
+| `local_path` | Required | Local file or directory, relative to your working directory. |
+| `remote_path` | Required | Destination in the sandbox. Relative paths start at `/`; `~` isn't expanded. |
+| `contents_only` | `False` | Copy a directory's contents instead of the directory. Same as a `local_path` ending in `/.`. |
+| `user`, `group` | `root` | Owner of the uploaded files, by name or numeric ID. |
+| `timeout_sec` | `None` (no limit) | Limit for the whole copy. |
+
+**Returns** `str`: the path the source was put at.
+
+| Behavior | |
+| --- | --- |
+| Destination is an existing directory | Source goes inside it, under its own name. |
+| Destination doesn't exist | Source becomes the destination. Missing parents are created (mode `0o755`). |
+| Directory onto an existing directory | Merged. Files with the same name are replaced. |
+| Directory onto a file, or file onto a directory | Fails before anything changes. |
+| Copy fails or is cancelled in transit | Nothing is written. |
+| Preserved | Mode (including setuid, setgid, sticky), modification times, symlinks, hard links, empty directories. Devices, FIFOs, and sockets are skipped. |
+
+| Error | When |
+| --- | --- |
+| `InvalidRequestError` | Empty `remote_path`, or `local_path` doesn't exist |
+| `SandboxTimeoutError` | Copy exceeded `timeout_sec` |
+
+There's no call to read or write a single file: upload it, or `sandbox.exec("cat", path)`.
+
+### Downloading files
+
+<CodeGroup>
+```python Python
+sandbox.filesystem.download("/workspace/project/results", "./out/results")
+sandbox.filesystem.download("/workspace/project/results", "./out", contents_only=True)
+```
+
+```python Python (async)
+await sandbox.filesystem.download_async("/workspace/project/results", "./out/results")
+await sandbox.filesystem.download_async("/workspace/project/results", "./out", contents_only=True)
+```
+</CodeGroup>
+
+| Parameter | Default | Description |
+| --- | --- | --- |
+| `remote_path` | Required | File or directory in the sandbox. Relative paths start at `/`. |
+| `local_path` | Required | Local destination. |
+| `contents_only` | `False` | Copy a directory's contents instead of the directory. Same as a `remote_path` ending in `/.`. |
+| `timeout_sec` | `None` (no limit) | Limit for the whole copy. |
+
+**Returns** `str`: the path the source was put at.
+
+Destination rules are the same as for uploading. Downloaded files are owned by you, keep their permission bits (plus read and write for you), and drop setuid, setgid, and sticky bits. Symlinks are followed.
+
+| Error | When |
+| --- | --- |
+| `NotFoundError` | `remote_path` doesn't exist |
+| `InvalidRequestError` | Empty `remote_path` |
+| `SandboxTimeoutError` | Copy exceeded `timeout_sec` |
+
+### Background transfers
+
+`start_upload` and `start_download` take the same parameters, start the copy, and return a `Transfer` immediately.
+
+<CodeGroup>
+```python Python
+transfer = sandbox.filesystem.start_upload("./dataset", "/data/dataset")
+while True:
+    try:
+        path = transfer.wait(timeout_sec=1)
+        break
+    except thunder.SandboxTimeoutError:
+        p = transfer.progress
+        print(f"{p.phase.value}: {p.bytes_done}/{p.bytes_total or '?'} bytes")
+```
+
+```python Python (async)
+transfer = await sandbox.filesystem.start_upload_async("./dataset", "/data/dataset")
+while True:
+    try:
+        path = await transfer.wait_async(timeout_sec=1)
+        break
+    except thunder.SandboxTimeoutError:
+        p = transfer.progress
+        print(f"{p.phase.value}: {p.bytes_done}/{p.bytes_total or '?'} bytes")
+```
+</CodeGroup>
+
+| `Transfer` | Description |
+| --- | --- |
+| `wait(timeout_sec=None)` | Returns the destination path, or raises the transfer's error. If `timeout_sec` runs out, raises `SandboxTimeoutError` and the transfer keeps going. |
+| `progress` | `TransferProgress`: `phase`, `bytes_done`, `bytes_total` (`None` until known). Doesn't block. |
+
+| `TransferPhase` | Meaning |
+| --- | --- |
+| `PREPARING` | Packing the source |
+| `TRANSFERRING` | Bytes are moving |
+| `FINISHING` | Unpacking at the destination |
+| `DONE` | In place |
+| `FAILED` | Failed; nothing was written |
+
+- Invalid arguments raise from `start_upload` / `start_download`. All other errors raise from `wait()`.
+- Wait for every transfer before your program exits. Transfers still running at exit are cancelled.
+
+## Snapshots
+
+A snapshot saves a running sandbox's filesystem: every changed file, its image, and the image's entrypoint, cmd, and workdir. It doesn't save memory or running processes.
+
+<Tip>
+  Store the snapshot ID durably, such as in your database. It's all you need to start sandboxes from the snapshot later.
+</Tip>
+
+### Creating a snapshot
+
+<CodeGroup>
+```python Python
+snapshot_id = sandbox.filesystem.snapshot(name="python-numpy")
+snapshot = thunder.Snapshot.from_id(snapshot_id).wait_until_ready()
+```
+
+```python Python (async)
+snapshot_id = await sandbox.filesystem.snapshot_async(name="python-numpy")
+snapshot = await thunder.Snapshot.from_id(snapshot_id).wait_until_ready_async()
+```
+</CodeGroup>
+
+- `snapshot()` returns the ID immediately. The filesystem is captured a few seconds later, so finish writes before calling it.
+- The sandbox must be ready, with at most one snapshot in progress.
+- `wait_until_ready(timeout_sec=3600)` raises `SnapshotFailedError` if the snapshot fails.
+
+### Listing snapshots
+
+<CodeGroup>
+```python Python
+for snapshot in thunder.Snapshot.list():  # workspace=... for another workspace
+    print(snapshot.id, snapshot.name, snapshot.status, snapshot.created_at)
+```
+
+```python Python (async)
+for snapshot in await thunder.Snapshot.list_async():  # workspace=... for another workspace
+    print(snapshot.id, snapshot.name, snapshot.status, snapshot.created_at)
+```
+</CodeGroup>
+
+### Retrieving a snapshot
+
+<CodeGroup>
+```python Python
+snapshot = thunder.Snapshot.from_id("snap-0123456789abcdef").refresh()
+```
+
+```python Python (async)
+snapshot = await thunder.Snapshot.from_id("snap-0123456789abcdef").refresh_async()
+```
+</CodeGroup>
+
+| Property | Description |
+| --- | --- |
+| `id` | `snap-...` |
+| `status` | `SnapshotStatus`: `CREATING`, `READY`, or `FAILED` |
+| `name` | Label. Default: the sandbox's ID and the time. |
+| `sandbox_id` | Sandbox it was taken from |
+| `storage_gib` | Minimum storage for sandboxes started from it |
+| `created_at` | Creation time |
+| `workspace_id` | Workspace it belongs to |
+
+`from_id` doesn't read anything: properties other than `id` are `None` until `refresh()` or `wait_until_ready()`.
+
+### Deleting a snapshot
+
+<CodeGroup>
+```python Python
+snapshot.delete()
+```
+
+```python Python (async)
+await snapshot.delete_async()
+```
+</CodeGroup>
+
+Sandboxes already started from the snapshot keep running.
+
+### Starting a sandbox from a snapshot
+
+<CodeGroup>
+```python Python
+sandbox = thunder.Sandbox.create(
+    image=thunder.Image.from_snapshot(snapshot_id),
+    timeout_sec=900,
+)
+sandbox.wait_until_ready()
+```
+
+```python Python (async)
+sandbox = await thunder.Sandbox.create_async(
+    image=thunder.Image.from_snapshot(snapshot_id),
+    timeout_sec=900,
+)
+await sandbox.wait_until_ready_async()
+```
+</CodeGroup>
+
+- `create` waits for the snapshot to be ready, and raises `SandboxFailedError` if it failed.
+- The sandbox starts in the snapshot's workspace, with at least its `storage_gib`.
+- Startup is slower while the disk is restored. `wait_until_ready` allows an extra 10 minutes plus 6 seconds per GiB.

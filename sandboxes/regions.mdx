@@ -1,0 +1,30 @@
+---
+title: "Regions"
+description: "Where a sandbox may run, and what each choice costs."
+mode: "wide"
+---
+
+import { RegionMap } from "/snippets/region-map.jsx";
+import { REGION_MAP_GEO } from "/snippets/region-map-geo.jsx";
+
+## Pricing
+
+| You pass | Price multiplier |
+| --- | --- |
+| No region | 1× |
+| At least one broad region | 1.15× |
+| Only narrow regions | Coming soon |
+
+- Stacks with the [timing-sensitive](/sandboxes/sandbox#timing-sensitive-sandboxes) multiplier (1.5×): a timing-sensitive sandbox in `"eu"` costs 1.5 × 1.15 = 1.725× the base price.
+
+## Available regions
+
+<RegionMap geo={REGION_MAP_GEO} disabled={["area", "country"]} />
+
+### Region definitions
+
+- No narrow regions are available right now, either by area or by country.
+- `"eu"` covers European Economic Area countries only. It doesn't include the United Kingdom or Switzerland.
+{/* - `"uk"`, `"ca"`, and `"mx"` aren't part of any broad region. */}
+{/* - `"me"`, `"sa"`, and `"af"` are areas with no broad region. */}
+- A region is a location, not a data-residency guarantee.

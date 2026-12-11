@@ -1,0 +1,193 @@
+---
+title: "Network"
+description: "Restrict a sandbox's outbound traffic, open tunnels to its ports, and log in with SSH."
+---
+
+## Egress restrictions
+
+A sandbox can never reach private networks, cloud metadata services, or other sandboxes, whatever its policy.
+
+### Policy types
+
+| Policy (`InternetAccess`) | Set with | Outbound traffic |
+| --- | --- | --- |
+| `OPEN` (default) | No options | Any public address |
+| `CLOSED` | `block_network=True` | None |
+| `RESTRICTED` | `outbound_cidr_allowlist` and/or `outbound_domain_allowlist` | Only what the allowlists allow |
+
+How allowlisting works:
+
+| Allowlist | Entries | Matching |
+| --- | --- | --- |
+| `outbound_cidr_allowlist` | IPv4 CIDRs with a prefix length: `"1.1.1.1/32"`, `"203.0.113.0/24"`. No IPv6. | Destination address, any protocol |
+| `outbound_domain_allowlist` | `"example.com"` (exact), `"*.example.com"` (subdomains), `"*"` (any) | TLS server name (SNI), any port |
+
+- The two lists combine: a connection is allowed if either list allows it.
+- Passing one list makes the other allow nothing. `[]` allows nothing.
+- Domain allowlists only work over TLS. Plain HTTP isn't matched, even to an allowed domain: allow the host's addresses with `outbound_cidr_allowlist` instead.
+- Names outside the domain allowlist don't resolve in DNS.
+- `block_network=True` can't be combined with an allowlist.
+
+### Setting a policy at creation
+
+<CodeGroup>
+```python Python
+import thunder_sandbox as thunder
+
+closed = thunder.Sandbox.create(block_network=True, timeout_sec=300)
+
+restricted = thunder.Sandbox.create(
+    outbound_domain_allowlist=["pypi.org", "files.pythonhosted.org"],
+    outbound_cidr_allowlist=["1.1.1.0/24"],
+    timeout_sec=300,
+)
+```
+
+```python Python (async)
+import thunder_sandbox as thunder
+
+closed = await thunder.Sandbox.create_async(block_network=True, timeout_sec=300)
+
+restricted = await thunder.Sandbox.create_async(
+    outbound_domain_allowlist=["pypi.org", "files.pythonhosted.org"],
+    outbound_cidr_allowlist=["1.1.1.0/24"],
+    timeout_sec=300,
+)
+```
+</CodeGroup>
+
+### Inspecting the current policy
+
+<CodeGroup>
+```python Python
+policy = sandbox.network.policy  # as last read; sandbox.refresh() reads it again
+print(policy.internet_access, policy.outbound_cidr_allowlist, policy.outbound_domain_allowlist)
+```
+
+```python Python (async)
+policy = sandbox.network.policy  # as last read; await sandbox.refresh_async() reads it again
+print(policy.internet_access, policy.outbound_cidr_allowlist, policy.outbound_domain_allowlist)
+```
+</CodeGroup>
+
+Policies read back normalized: CIDRs reduced to their network address (`10.1.2.3/8` → `10.0.0.0/8`), domains lowercased without a trailing dot, duplicates removed, lists sorted.
+
+### Changing a policy at runtime
+
+`update_policy` replaces the whole policy and returns once it's enforced. It takes the same options as `create`, plus `timeout_sec` (default `300`).
+
+<CodeGroup>
+```python Python
+p = sandbox.exec("pip", "install", "--quiet", "requests")
+p.wait()
+
+sandbox.network.update_policy(block_network=True)  # close before running untrusted code
+sandbox.network.update_policy()  # open again
+```
+
+```python Python (async)
+p = await sandbox.exec_async("pip", "install", "--quiet", "requests")
+await p.wait_async()
+
+await sandbox.network.update_policy_async(block_network=True)  # close before running untrusted code
+await sandbox.network.update_policy_async()  # open again
+```
+</CodeGroup>
+
+| Error | When |
+| --- | --- |
+| `InvalidRequestError` | Malformed CIDR or domain |
+| `ConflictError` (`sandbox_not_ready`) | Sandbox isn't running |
+| `ConflictError` (`sandbox_update_conflict`) | Another update replaced this one first |
+| `SandboxTimeoutError` | Not enforced within `timeout_sec`. The update isn't undone. |
+
+## Tunnels
+
+`sandbox.network.connect(port)` opens a TCP connection to any port in the sandbox. The port doesn't need to be exposed.
+
+<CodeGroup>
+```python Python
+with sandbox.network.connect(8000) as tunnel:
+    tunnel.write(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")
+    tunnel.write_eof()
+    response = tunnel.read()
+```
+
+```python Python (async)
+async with await sandbox.network.connect_async(8000) as tunnel:
+    await tunnel.write_async(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")
+    await tunnel.write_eof_async()
+    response = await tunnel.read_async()
+```
+</CodeGroup>
+
+| `Tunnel` method | Does |
+| --- | --- |
+| `read(n=-1)` | Up to `n` bytes; `-1` reads until the sandbox side closes. `b""` at end. |
+| `readline()` | One line, or `b""` at end. |
+| `write(data)` | Sends `data`. Blocks while 4 MiB is unacknowledged. |
+| `write_eof()` | Closes your side for writing. |
+| `wait_closed(timeout_sec=None)` | Waits until both sides have closed for writing. |
+| `close()` | Ends the tunnel immediately, discarding undelivered data. |
+
+Each method has an `_async` form. Properties: `id`, `port`, `closed`.
+
+| Error | When |
+| --- | --- |
+| `InvalidRequestError` | `port` isn't 1–65535 |
+| `ConnectionError` | Nothing listening on the port after ~10 s, or the tunnel was lost (network down for more than ~4.5 min, or the sandbox restarted) |
+| `CapacityError` | 256 tunnels already open on the sandbox |
+| `ValueError` | Read or write after `close()`, or write after `write_eof()` |
+
+## SSH
+
+Log in with OpenSSH through a tunnel to port 22. `ssh_credential()` returns the key and certificate; `python -m thunder_sandbox.tunnel` is the `ProxyCommand`.
+
+<CodeGroup>
+```python Python
+cred = sandbox.network.ssh_credential()  # call before each new session
+subprocess.run(
+    [
+        "ssh",
+        "-i", str(cred.identity_file),
+        "-o", f"CertificateFile={cred.certificate_file}",
+        "-o", "IdentitiesOnly=yes",
+        "-o", f"ProxyCommand={sys.executable} -m thunder_sandbox.tunnel {sandbox.id} 22",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "UserKnownHostsFile=/dev/null",
+        f"{cred.user}@{sandbox.id}",
+        "uptime",
+    ],
+    check=True,
+)
+```
+
+```python Python (async)
+cred = await sandbox.network.ssh_credential_async()  # call before each new session
+subprocess.run(
+    [
+        "ssh",
+        "-i", str(cred.identity_file),
+        "-o", f"CertificateFile={cred.certificate_file}",
+        "-o", "IdentitiesOnly=yes",
+        "-o", f"ProxyCommand={sys.executable} -m thunder_sandbox.tunnel {sandbox.id} 22",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "UserKnownHostsFile=/dev/null",
+        f"{cred.user}@{sandbox.id}",
+        "uptime",
+    ],
+    check=True,
+)
+```
+</CodeGroup>
+
+| `SSHCredential` field | Meaning |
+| --- | --- |
+| `identity_file` | Private key, kept under `TNR_HOME` (default `~/.thunder`) and never sent anywhere |
+| `certificate_file` | Certificate valid for every sandbox in the workspace. Renewed by `ssh_credential()` when under 15 min remain. |
+| `user` | Login user |
+| `expires_at` | Certificate expiry. Existing sessions survive it. |
+
+- `scp` and `sftp` work with the same options.
+- Port forwarding (`-L`, `-R`, `-D`) is refused: use a [tunnel](#tunnels).
+- The `ProxyCommand` authenticates like the Thunder CLI: `TNR_API_TOKEN`, else `tnr login` credentials.

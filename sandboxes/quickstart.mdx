@@ -1,65 +1,138 @@
 ---
 title: "Sandbox quickstart"
 sidebarTitle: "Quickstart"
-description: "Create a sandbox and run your first command with the Python SDK."
+description: "Create a sandbox, run a command in it, and clean it up with the Python SDK."
 ---
-
-Create a sandbox, run a command, and clean it up.
 
 <Note>
   Sandbox access must be enabled for your organization. [Contact us](https://www.thundercompute.com/contact) if you receive `sandbox_access_denied`.
 </Note>
 
-## 1. Install and authenticate the Python SDK
+## 1. Install and authenticate
 
-You need Python 3.10 or newer. Create an API token in the [Thunder console](https://console.thundercompute.com/settings/tokens), then install the SDK and export the token in your shell:
+You need Python 3.10 or newer. Create an API token in the [Thunder console](https://console.thundercompute.com/settings/tokens), then install the SDK and export the token:
 
 ```bash
 pip install thunder-sandbox
 export TNR_API_TOKEN="<your_api_token>"
 ```
 
-## 2. Run some code
+If you use the Thunder CLI, `tnr login` works too: the SDK reads the CLI's credentials when `TNR_API_TOKEN` isn't set.
 
-Create a file named `get_started.py` with the following code:
+## 2. Run a command
 
-```python get_started.py
+Every call that does I/O comes in two forms: `x()` blocks, and `await x_async()` doesn't. Pick the tab that matches your code; both behave the same.
+
+<CodeGroup>
+```python Python
 import thunder_sandbox as thunder
 
 sandbox = thunder.Sandbox.create(
-    cpu=4,
-    memory=32,
-    storage=50,
+    image=thunder.Image.from_registry("python:3.12-slim"),
+    timeout_sec=900,
+)
+sandbox.wait_until_ready()
+
+p = sandbox.exec("python3", "-c", "print('hello from', __import__('platform').node())")
+print(p.stdout.read(), end="")
+print("exit code:", p.wait())
+
+sandbox.terminate()
+```
+
+```python Python (async)
+import asyncio
+
+import thunder_sandbox as thunder
+
+
+async def main():
+    sandbox = await thunder.Sandbox.create_async(
+        image=thunder.Image.from_registry("python:3.12-slim"),
+        timeout_sec=900,
+    )
+    await sandbox.wait_until_ready_async()
+
+    p = await sandbox.exec_async("python3", "-c", "print('hello from', __import__('platform').node())")
+    print(await p.stdout.read_async(), end="")
+    print("exit code:", await p.wait_async())
+
+    await sandbox.terminate_async()
+
+
+asyncio.run(main())
+```
+</CodeGroup>
+
+`Sandbox.create` returns as soon as Thunder accepts the sandbox, and `wait_until_ready` waits for it to start. `exec` then runs `python3` directly, with no shell. `timeout_sec=900` stops the sandbox 15 minutes after it starts, even if your script never reaches `terminate()`. Terminating a sandbox destroys its files, so download anything you need first.
+
+## 3. Add a GPU and files
+
+<CodeGroup>
+```python Python
+import pathlib
+
+import thunder_sandbox as thunder
+
+pathlib.Path("run.sh").write_text("nvidia-smi --query-gpu=name --format=csv,noheader\n")
+
+sandbox = thunder.Sandbox.create(
+    image=thunder.Image.from_registry("nvidia/cuda:12.4.1-base-ubuntu22.04"),
     gpu_type=thunder.GPUType.H100,
     gpu_count=1,
-    timeout=900,
+    timeout_sec=900,
 )
+sandbox.wait_until_ready()
+sandbox.filesystem.upload("run.sh", "/work/run.sh")
 
-try:
-    sandbox.wait_until_ready()
+p = sandbox.exec("sh", "/work/run.sh")
+print(p.stdout.read(), end="")
 
-    process = sandbox.exec("nvidia-smi")
-    exit_code = process.wait()
-    stdout = process.stdout.read()
-    if exit_code != 0:
-        raise RuntimeError(process.stderr.read())
-    print(stdout)
-finally:
-    sandbox.terminate()
+sandbox.terminate()
 ```
 
-Run the script with Python:
+```python Python (async)
+import asyncio
+import pathlib
 
-```bash
-python get_started.py
+import thunder_sandbox as thunder
+
+pathlib.Path("run.sh").write_text("nvidia-smi --query-gpu=name --format=csv,noheader\n")
+
+
+async def main():
+    sandbox = await thunder.Sandbox.create_async(
+        image=thunder.Image.from_registry("nvidia/cuda:12.4.1-base-ubuntu22.04"),
+        gpu_type=thunder.GPUType.H100,
+        gpu_count=1,
+        timeout_sec=900,
+    )
+    await sandbox.wait_until_ready_async()
+    await sandbox.filesystem.upload_async("run.sh", "/work/run.sh")
+
+    p = await sandbox.exec_async("sh", "/work/run.sh")
+    print(await p.stdout.read_async(), end="")
+
+    await sandbox.terminate_async()
+
+
+asyncio.run(main())
 ```
+</CodeGroup>
 
-`cpu` is measured in vCPUs; `memory` and `storage` are measured in GiB. This example requests one H100 GPU and expires after 900 seconds (15 minutes). Terminating it destroys its filesystem, so always download anything you need to keep.
+`upload` returns once the file is in place, and raises if the copy failed. To copy in the background and follow its progress, use `start_upload`. See [Filesystem](/sandboxes/filesystem).
 
-On the first SSH operation, the SDK creates one local Ed25519 key and requests a short-lived certificate for the sandbox's workspace. The same credential works with every sandbox in that workspace and is renewed automatically.
+## How sandboxes run
 
-Next, see the [Python SDK reference](/sandboxes/python-sdk) for GPUs, images, files, networking, SSH, and existing sandboxes. To call the API directly, see the [Sandboxes API reference](/api-reference/sandboxes/start-a-sandbox).
+A sandbox boots its image as a Firecracker microVM, with the image's own systemd as PID 1, so Docker, services, and anything else that needs a full Linux system work inside it. Commands and file operations run as `root` unless you choose a user. A [timing-sensitive](/sandboxes/sandbox#timing-sensitive-sandboxes) sandbox runs the image as a gVisor container instead, on dedicated hardware.
 
-<Info>
-  Thunder sandboxes are isolated Ubuntu microVMs powered by Firecracker, not gVisor containers. The VM boundary provides stronger isolation and broader Linux compatibility, so you can run workloads that container sandboxes cannot, including Dockerized workloads.
-</Info>
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Images" href="/sandboxes/images">Registry images, Dockerfiles, and the image's command.</Card>
+  <Card title="Sandbox" href="/sandboxes/sandbox">Resources, lifetime, queueing, and finding sandboxes.</Card>
+  <Card title="Regions" href="/sandboxes/regions">Where a sandbox may run, and what each choice costs.</Card>
+  <Card title="Running commands" href="/sandboxes/running-commands">Streams, stdin, terminals, timeouts, and reattaching.</Card>
+  <Card title="Network" href="/sandboxes/network">Outbound policies, tunnels to ports, and SSH.</Card>
+  <Card title="Filesystem" href="/sandboxes/filesystem">Copy files in and out, and snapshot a sandbox to start new ones from.</Card>
+</CardGroup>

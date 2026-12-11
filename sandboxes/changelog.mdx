@@ -6,11 +6,94 @@ description: "Changes to the thunder-sandbox Python SDK."
 
 thunder-sandbox SDK releases, newest first. Entries marked **Breaking** may need a code change.
 
-To stay on a known version, pin the SDK:
+To stay on a known version, pin the SDK. Pinning keeps the SDK's own behavior; an entry that says it is a platform change applies whichever SDK you use.
 
 ```bash
-pip install "thunder-sandbox==0.8.2"
+pip install "thunder-sandbox==1.0.1"
 ```
+
+<Update label="December 10, 2026" description="SDK 1.0.1" tags={["SDK"]}>
+  **Cohorts for comparable hardware, and regions from the API**
+
+  - `Sandbox.create(cohort=...)` groups [timing-sensitive](/sandboxes/sandbox#timing-sensitive-sandboxes) sandboxes onto the same hardware: every live sandbox in a cohort runs on the same CPU and GPU models, configured alike. A cohort's sandboxes are always timing-sensitive, so they need an `image`. `sandbox.cohort` and `sandbox.hardware_group` read them back.
+  - `Client.get_regions()` returns the regions with capacity now, as a `Regions` with `broad`, `narrow_area`, and `narrow_country`. See [Regions](/sandboxes/regions).
+  - The API, not the SDK, now checks `region=`: it refuses a region that is unknown or has no capacity.
+  - `sandbox.get_price_per_second()` reads the broad regions from `get_regions` instead of a fixed list.
+</Update>
+
+<Update label="December 9, 2026" description="SDK 1.0.0" tags={["SDK", "Breaking"]}>
+  **A restructured SDK.** Sandboxes created with 1.0 boot their image as a VM with its own systemd, unless they are timing-sensitive. Every method that does I/O has a blocking form and an `_async` form, and the docs show both: start with the [quickstart](/sandboxes/quickstart).
+
+  - `Sandbox.create(region=...)` limits where a sandbox runs, to one region such as `"na"` or `"eu"`, or a list of them. `sandbox.region` reads them back as a tuple. See [Regions](/sandboxes/regions).
+  - `get_pricing` returns the timing-sensitive, broad-region and narrow-region multipliers, and `sandbox.get_price_per_second()` applies them. See [Regions](/sandboxes/regions#pricing).
+  - `sandbox.network` reads the outbound policy and replaces it live. See [Network](/sandboxes/network).
+  - `sandbox.network.connect(port)` opens a `Tunnel`, a TCP connection to any port in the sandbox through Thunder, without exposing the port. It rides out network failures of up to about four and a half minutes. See [Tunnels](/sandboxes/network#tunnels).
+  - `sandbox.network.ssh_credential()` returns an `SSHCredential` for your own `ssh`, and `python -m thunder_sandbox.tunnel` is its `ProxyCommand`. See [SSH](/sandboxes/network#ssh).
+  - `sandbox.filesystem.start_upload` and `start_download` copy in the background and return a `Transfer`: `wait()` waits for it, and `progress` reports a `TransferPhase` and byte counts. `upload` and `download` return once the copy has finished. See [Background transfers](/sandboxes/filesystem#background-transfers).
+  - `sandbox.filesystem.snapshot()` snapshots a running sandbox's filesystem, `Snapshot` follows it, and `Image.from_snapshot` starts new sandboxes from it. See [Snapshots](/sandboxes/filesystem#snapshots).
+  - `exec` gains `group` and `Process.resize`. On sandboxes created with 1.0, it also gains `stdin=True`, `umask`, and `grace_period_sec`, its `timeout_sec` is enforced in the sandbox, and terminal processes survive lost connections. `get_process` reattaches from any client. See [Running commands](/sandboxes/running-commands).
+  - On sandboxes created with 1.0, `upload` takes a `user` and `group` to own what it writes. See [Filesystem](/sandboxes/filesystem#uploading-files).
+  - `Sandbox.create` overrides the image's `entrypoint`, `cmd`, and `workdir`, and takes a `restart` policy. `get_command` reads the image's command. See [Images](/sandboxes/images).
+  - Out-of-range resources name the allowed range in the error.
+
+  **Breaking:**
+
+  | 0.x | 1.0 |
+  | --- | --- |
+  | `client.create_sandbox(...)` | `Sandbox.create(..., client=client)` |
+  | `client.get_sandbox(id)`, `client.get_sandbox_by_name(name)` | `Sandbox.from_id(id)`, `Sandbox.from_name(name)` |
+  | `client.list_sandboxes()` | `Sandbox.list()` |
+  | `memory=`, `storage=` | `memory_gib=`, `storage_gib=` |
+  | `timeout=` (everywhere) | `timeout_sec=` |
+  | `sandbox.upload(...)`, `sandbox.download(...)` | `sandbox.filesystem.upload(...)`, `sandbox.filesystem.download(...)`, which copy as `docker cp` does and return the path the copy was put at. |
+  | `upload(..., recursive=True)`, `download(..., recursive=True)` | Removed: directories are copied whole. |
+  | `exec(..., stdout="discard", stderr="discard")` | `exec(..., capture_stdout=False, capture_stderr=False)` |
+  | `StreamWriter.flush()`, `StreamWriter.close()` | `drain()`, `write_eof()`. `write` returns `None`. |
+  | `vm=` on `create`, `sandbox.vm` | Removed: every sandbox created with 1.0 that isn't timing-sensitive boots as a VM. |
+  | `Process.is_durable` | Removed: on sandboxes created with 1.0, every process survives lost connections. |
+  | `sandbox.update_network_policy(...)` | `sandbox.network.update_policy(...)` |
+  | `client.resolve_image(...)` | Removed: `Sandbox.create` resolves the image. |
+  | Command arguments to `Sandbox.create` | Removed: call `wait_until_ready`, then `exec`. |
+  | `sandbox.ssh`, `sandbox.ssh_command`, `sandbox.info.ssh`, `SSHConnection`, `SSHProxyJump` | Removed: `sandbox.network.ssh_credential()` with `ProxyCommand="python -m thunder_sandbox.tunnel <sandbox_id> 22"`. See [SSH](/sandboxes/network#ssh). |
+
+  - `env` values must be strings; `None` is refused rather than skipped.
+  - A relative `workdir` for `exec` starts from `/`, as transfer paths do. `create`'s `workdir` must be absolute.
+  - An `exec` argument over Linux's limits (128 KiB for one argument, about 2 MiB for all of them with the environment) exits 126 with the reason on stderr, instead of raising `InvalidRequestError`. A command over 4 MiB with its environment still raises `InvalidRequestError`, before it is sent. See [Exit codes](/sandboxes/running-commands#exit-codes).
+  - The SDK needs `protobuf>=5.27.2` and `grpcio>=1.66.2`.
+</Update>
+
+<Update label="November 24, 2026" description="SDK 0.9.0" tags={["SDK"]}>
+  **Commands and transfers over one SSH connection**
+
+  - Commands and file transfers on a sandbox share one SSH connection, which carries up to nine of them at a time. More wait their turn instead of failing, so hundreds of concurrent `exec` calls work.
+  - Uploads keep the source files' exact modes and modification times, in every kind of sandbox.
+  - Uploading `"dir/."` copies the directory's contents. A source without a name, and a contents-only upload of a single file, are refused before anything is sent.
+  - In an image sandbox, `exec`'s `workdir` must be an absolute path.
+  - Output is read 4 MiB at a time, and a PTY keeps its output when a read is cancelled.
+  - When the API refuses an expired Thunder CLI token, the SDK reads the renewed login and resends the request.
+</Update>
+
+<Update label="November 20, 2026" description="SDK 0.8.8" tags={["SDK"]}>
+  - `Sandbox.create(timing_sensitive=True)` runs the image's container in gVisor on dedicated hardware, with the node's physical GPUs passed through. It needs `image` and can't be combined with `vm`. Where Thunder doesn't offer it, the API refuses the request.
+  - Durable job commands run with the umask of the session that submitted them.
+</Update>
+
+<Update label="November 19, 2026" description="SDK 0.8.6 and 0.8.7" tags={["SDK"]}>
+  - `Sandbox.create(vm=True)` boots the image as the whole VM, with the image's own systemd as PID 1 and no container. `client.resolve_image(image, vm=True)` prepares the VM image ahead of time. Only images of a supported distribution can boot this way: Debian, Ubuntu, Fedora, CentOS Stream, Rocky Linux, AlmaLinux, Arch Linux and openSUSE.
+  - API requests whose connection fails or is reset are resent when that is safe, decided from the method and path, and retries stay within the caller's request timeout.
+</Update>
+
+<Update label="November 18, 2026" description="SDK 0.8.5" tags={["SDK"]}>
+  - Fixes to file uploads and downloads.
+</Update>
+
+<Update label="November 13, 2026" description="SDK 0.8.4" tags={["SDK"]}>
+  - When the API advertises an SSH jump server for a sandbox's node, the SDK connects through it automatically, with the same workspace key and certificate for both hops.
+</Update>
+
+<Update label="November 12, 2026" description="SDK 0.8.3" tags={["SDK"]}>
+  - `Image.from_dockerfile` accepts `registry_host`, `registry_username` and `registry_password` for a `FROM` image in a private registry. The credential is offered only to that registry (`docker.io` for Docker Hub) and isn't part of the image's cache key.
+</Update>
 
 <Update label="November 10, 2026" description="SDK 0.8.2" tags={["SDK", "Breaking"]}>
   **Per-second pricing and lifecycle timestamps**
@@ -94,4 +177,59 @@ pip install "thunder-sandbox==0.8.2"
   - `exec` accepts `user=` in image sandboxes to run a command as a specific user.
   - `update_network_policy()` now waits until the new policy is enforced. It takes `timeout=` (default 300 s) and raises `SandboxTimeoutError` if enforcement isn't confirmed in time.
   - Fixed a race where a job terminated just as it started could still begin running.
+</Update>
+
+<Update label="October 15, 2026" description="SDK 0.7.7" tags={["SDK"]}>
+  - `client.resolve_image` and image sandbox creation accept `gated_features`, for image features Thunder enables per organization.
+</Update>
+
+<Update label="October 13, 2026" description="SDK 0.7.6" tags={["SDK"]}>
+  - `Sandbox.create` accepts `gated_features`, for sandbox features Thunder enables per organization.
+</Update>
+
+<Update label="September 24, 2026" description="SDK 0.7.5" tags={["SDK"]}>
+  - Uploads to container sandboxes arrive owned by root instead of by the SSH user.
+</Update>
+
+<Update label="September 18, 2026" description="SDK 0.7.4" tags={["SDK"]}>
+  - Downloads from container sandboxes can read root-owned files that only their owner may read.
+</Update>
+
+<Update label="September 16, 2026" description="SDK 0.7.3" tags={["SDK"]}>
+  - Updating a sandbox's network policy clears its DNS caches, so the new policy applies to names already looked up.
+</Update>
+
+<Update label="September 14, 2026" description="SDK 0.7.2" tags={["SDK"]}>
+  - `client.get_pricing()` returns current USD rates per resource-hour as a `Pricing` object, and `sandbox.get_hourly_price()` a sandbox's total hourly rate. (Renamed `get_price_per_second()` in 0.8.2.)
+</Update>
+
+<Update label="September 9, 2026" description="SDK 0.7.0 and 0.7.1" tags={["SDK"]}>
+  - Commands without a PTY run as durable jobs that don't depend on the SSH connection that started them. If the connection drops, the SDK reconnects and resumes the same job instead of starting it again. `process.id` and `sandbox.get_process(id)` reattach to a job later.
+  - `GPUType.A100` (40 GB) and `GPUType.A100XL` (80 GB).
+  - Terminating a process ignores zombie jobs.
+</Update>
+
+<Update label="September 8, 2026" description="SDK 0.6.0 to 0.6.2" tags={["SDK"]}>
+  - Image sandboxes: `Sandbox.create(image=...)` runs commands inside a container of a registry image or a Dockerfile build, and the SDK builds the image for you.
+  - `wait_until_ready()` asks Thunder to hold the request open until the sandbox is ready, so it returns moments after startup.
+  - SSH connections stay alive during commands that print nothing for a long time.
+</Update>
+
+<Update label="September 1, 2026" description="SDK 0.5.0" tags={["SDK"]}>
+  - Outbound network policies: CIDR and domain allowlists at creation, and `update_network_policy()` to replace a running sandbox's policy.
+  - A certificate the sandbox refuses is replaced automatically.
+</Update>
+
+<Update label="August 28, 2026" description="SDK 0.4.0 and 0.4.1" tags={["SDK", "Breaking"]}>
+  - **Breaking:** a new API surface. Every blocking method has an awaitable `_async` twin on the same class, so one import serves synchronous and asynchronous code.
+  - The SDK authenticates to sandboxes with an organization SSH certificate instead of a key per sandbox, and keeps no host keys on disk.
+</Update>
+
+<Update label="August 27, 2026" description="SDK 0.2.1 and 0.3.0" tags={["SDK"]}>
+  - Aligned with the sandbox lifecycle API: GPU types and stopping sandboxes.
+  - Fixes to response decoding and name lookups.
+</Update>
+
+<Update label="August 26, 2026" description="SDK 0.1.0" tags={["SDK"]}>
+  - First release of the `thunder-sandbox` Python SDK.
 </Update>

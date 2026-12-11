@@ -1,0 +1,323 @@
+---
+title: "Running commands"
+description: "Run processes in a sandbox, stream their output, feed them input, and reattach from anywhere."
+---
+
+`sandbox.exec` starts a process and returns a `Process` as soon as it has started. The process runs in the sandbox, not in your program: it keeps running if your connection drops, and any client can find it again by its ID.
+
+`create` returns before the sandbox has started. `exec` waits up to five minutes for it to start; call `wait_until_ready` first to choose how long to wait, and to find out about a failed start before running anything.
+
+## Running a command
+
+`exec` takes argv, the way `subprocess` does, and runs it without a shell. A bare program name is looked up in `PATH`. To use pipes, globs, or `&&`, run a shell yourself:
+
+<CodeGroup>
+```python Python
+import thunder_sandbox as thunder
+
+sandbox = thunder.Sandbox.create(
+    image=thunder.Image.from_registry("python:3.12-slim"),
+    timeout_sec=600,
+)
+sandbox.wait_until_ready()
+
+p = sandbox.exec("ls", "-la", "/etc")
+print(p.stdout.read())
+print("exit code:", p.wait())
+
+p = sandbox.exec("sh", "-c", "cat /etc/os-release | grep PRETTY && echo done")
+print(p.stdout.read())
+
+sandbox.terminate()
+```
+
+```python Python (async)
+import thunder_sandbox as thunder
+
+sandbox = await thunder.Sandbox.create_async(
+    image=thunder.Image.from_registry("python:3.12-slim"),
+    timeout_sec=600,
+)
+await sandbox.wait_until_ready_async()
+
+p = await sandbox.exec_async("ls", "-la", "/etc")
+print(await p.stdout.read_async())
+print("exit code:", await p.wait_async())
+
+p = await sandbox.exec_async("sh", "-c", "cat /etc/os-release | grep PRETTY && echo done")
+print(await p.stdout.read_async())
+
+await sandbox.terminate_async()
+```
+</CodeGroup>
+
+The examples on the rest of this page assume a ready `sandbox` like this one, from an image with Python.
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `workdir` | The sandbox's working directory | A relative path starts from `/`. |
+| `env` | None | Variables set on top of the sandbox's environment. |
+| `user`, `group` | `root` | A name or numeric ID to run as. A user alone takes their primary group; a group needs a user. |
+| `umask` | `0o022` | The process's umask. |
+| `timeout_sec` | None | [Terminate](#timeouts-and-termination) the process after this long. |
+| `grace_period_sec` | `5` | How long termination waits between SIGTERM and SIGKILL. |
+| `stdin` | `False` | Give the process a [stdin](#writing-to-stdin) to write to. Otherwise it reads `/dev/null`. |
+| `capture_stdout`, `capture_stderr` | `True` | Keep the stream for reading. A stream not captured is discarded. |
+| `text` | `True` | Decode output as UTF-8 `str`. `False` gives `bytes`. |
+| `pty`, `pty_rows`, `pty_cols`, `pty_term` | Off, 24, 80, `xterm-256color` | Run in a [terminal](#terminals). |
+| `retain` | `False` | [Keep the output](#retaining-output) after it has been read. |
+
+The sandbox's working directory is `create`'s `workdir`, else the image's `WORKDIR`, else `/`. Privilege follows the user ID alone, so `sudo` and setuid programs in the image still work for a non-root user.
+
+Arguments are subject to Linux's limits: 128 KiB for one argument, and about 2 MiB for all of them together with the environment. Over the limit, the process [exits 126](#exit-codes) with "argument list too long" on stderr. A command whose arguments, environment and `workdir` take more than 4 MiB isn't sent: `exec` raises `InvalidRequestError`. Pass larger input with [`stdin=True`](#writing-to-stdin) or as a [file](/sandboxes/filesystem).
+
+## Exit codes
+
+`wait()` blocks until the process ends and returns its exit code. `poll()` returns the code if it has ended and `None` if not. `returncode`, `state` (an `ExecState`: `STARTING`, `RUNNING`, or `ENDED`) and `exit_reason` describe the process as last read.
+
+| `exit_reason` | Meaning | Exit code |
+| --- | --- | --- |
+| `EXITED` | It ended on its own. | Its own, or 128 + N if signal N killed it. |
+| `TERMINATED` | `terminate()` ended it. | 143 after SIGTERM, 137 after SIGKILL. |
+| `TIMED_OUT` | Its `timeout_sec` ran out. | As for `TERMINATED`. |
+| `INTERRUPTED` | It stopped without an observed exit, such as when the sandbox restarted. | None. `wait()` raises `SandboxFailedError`. |
+
+A process that couldn't start exits like it would in a shell: 127 if the program wasn't found. It exits 126 if it couldn't run for another reason (not executable, an unknown user or group, a missing `workdir`, or arguments over Linux's limits). The reason is on stderr.
+
+A failing command is not an exception. Check the exit code:
+
+<CodeGroup>
+```python Python
+p = sandbox.exec("python3", "-c", "import sys; sys.exit('bad input')")
+code = p.wait()
+if code != 0:
+    print(f"failed with {code}: {p.stderr.read()}")
+```
+
+```python Python (async)
+p = await sandbox.exec_async("python3", "-c", "import sys; sys.exit('bad input')")
+code = await p.wait_async()
+if code != 0:
+    print(f"failed with {code}: {await p.stderr.read_async()}")
+```
+</CodeGroup>
+
+## Streaming output
+
+`p.stdout` and `p.stderr` are `StreamReader`s. `read()` returns everything until the stream ends, `read(n)` returns up to `n` characters as soon as any arrive, and `readline()` returns one line. Iterate a stream to handle lines as they arrive:
+
+<CodeGroup>
+```python Python
+p = sandbox.exec("sh", "-c", "for i in 1 2 3; do echo step $i; sleep 1; done; echo oops >&2")
+for line in p.stdout:
+    print("out:", line, end="")
+print("err:", p.stderr.read(), end="")
+print("exit code:", p.wait())
+```
+
+```python Python (async)
+p = await sandbox.exec_async("sh", "-c", "for i in 1 2 3; do echo step $i; sleep 1; done; echo oops >&2")
+async for line in p.stdout:
+    print("out:", line, end="")
+print("err:", await p.stderr.read_async(), end="")
+print("exit code:", await p.wait_async())
+```
+</CodeGroup>
+
+The two streams are separate, and each is buffered in the sandbox, so you can read them in either order, or one at a time, without the process blocking. To follow both live in one place, merge them in the command (or read each in its own thread or task):
+
+<CodeGroup>
+```python Python
+p = sandbox.exec("sh", "-c", "(echo to-out; sleep 1; echo to-err >&2) 2>&1")
+for line in p.stdout:
+    print(line, end="")
+```
+
+```python Python (async)
+p = await sandbox.exec_async("sh", "-c", "(echo to-out; sleep 1; echo to-err >&2) 2>&1")
+async for line in p.stdout:
+    print(line, end="")
+```
+</CodeGroup>
+
+Text output is decoded as UTF-8, with invalid bytes replaced by U+FFFD. For binary output, pass `text=False` and the streams give `bytes`.
+
+## Writing to stdin
+
+Pass `stdin=True`, then `write` to `p.stdin`, a `StreamWriter`, which starts sending at once. `write_eof` closes stdin after everything written before it. `drain` waits until the process has accepted everything. Stdin is never stored, so it can carry secrets.
+
+<CodeGroup>
+```python Python
+p = sandbox.exec("python3", "-c", "import sys; print(sum(int(x) for x in sys.stdin))", stdin=True)
+for number in range(1, 101):
+    p.stdin.write(f"{number}\n")
+p.stdin.write_eof()
+p.stdin.drain()
+print(p.stdout.read(), end="")  # 5050
+```
+
+```python Python (async)
+p = await sandbox.exec_async("python3", "-c", "import sys; print(sum(int(x) for x in sys.stdin))", stdin=True)
+for number in range(1, 101):
+    p.stdin.write(f"{number}\n")
+p.stdin.write_eof()
+await p.stdin.drain_async()
+print(await p.stdout.read_async(), end="")  # 5050
+```
+</CodeGroup>
+
+`write` and `write_eof` return at once and send in the background, in order; what you write while a send is under way goes with the next one. `drain` returns once the process has accepted everything written so far. When writing a lot, call `drain` from time to time, so that less is held in memory while the process reads slowly. If a send fails, sending stops and the unsent data stays buffered: the next `drain` raises the error, and the `drain` or `write` after it sends again from where the process left off. The process never sees a byte twice.
+
+## Timeouts and termination
+
+`timeout_sec` ends a process that runs too long. The sandbox enforces it, so it holds even if your program goes away. `terminate()` ends a process now. Both send SIGTERM to the process's whole process group, then SIGKILL after `grace_period_sec`; `grace_period_sec=0` kills at once.
+
+<CodeGroup>
+```python Python
+p = sandbox.exec("sleep", "600", timeout_sec=2, grace_period_sec=1)
+print(p.wait(), p.exit_reason)  # 143 ExitReason.TIMED_OUT
+
+p = sandbox.exec("sleep", "600")
+p.terminate(grace_period_sec=0)
+print(p.wait(), p.exit_reason)  # 137 ExitReason.TERMINATED
+```
+
+```python Python (async)
+p = await sandbox.exec_async("sleep", "600", timeout_sec=2, grace_period_sec=1)
+print(await p.wait_async(), p.exit_reason)  # 143 ExitReason.TIMED_OUT
+
+p = await sandbox.exec_async("sleep", "600")
+await p.terminate_async(grace_period_sec=0)
+print(await p.wait_async(), p.exit_reason)  # 137 ExitReason.TERMINATED
+```
+</CodeGroup>
+
+`wait(timeout_sec=...)` limits only your wait: when it runs out, it raises `SandboxTimeoutError` and the process keeps running.
+
+## Background processes
+
+Since `exec` returns once the process starts, a long-running server is just a process you don't wait for. Leave its output uncaptured if nobody will read it:
+
+<CodeGroup>
+```python Python
+server = sandbox.exec(
+    "python3", "-m", "http.server", "8000",
+    workdir="/tmp",
+    capture_stdout=False,
+    capture_stderr=False,
+)
+check = sandbox.exec(
+    "python3", "-c",
+    "import time, urllib.request as u; time.sleep(1); print(u.urlopen('http://localhost:8000').status)",
+)
+print(check.stdout.read())
+server.terminate()
+```
+
+```python Python (async)
+server = await sandbox.exec_async(
+    "python3", "-m", "http.server", "8000",
+    workdir="/tmp",
+    capture_stdout=False,
+    capture_stderr=False,
+)
+check = await sandbox.exec_async(
+    "python3", "-c",
+    "import time, urllib.request as u; time.sleep(1); print(u.urlopen('http://localhost:8000').status)",
+)
+print(await check.stdout.read_async())
+await server.terminate_async()
+```
+</CodeGroup>
+
+A process ends when the program `exec` started exits, even if it started background jobs of its own, such as `sh -c "server &"`. Those keep running, and `wait()` doesn't wait for them; output they write more than about 2 seconds after the program exits isn't captured.
+
+For a service that should start with the sandbox, set `entrypoint` or `cmd` on [`Sandbox.create`](/sandboxes/sandbox) instead.
+
+## Reattaching
+
+`p.id` identifies the process. `get_process` finds it again, from the same program or from another process or machine, with the output it hasn't yet discarded:
+
+<CodeGroup>
+```python Python
+p = sandbox.exec("sh", "-c", "sleep 5; echo finished")
+sandbox_id, process_id = sandbox.id, p.id
+
+# Later, anywhere:
+sandbox = thunder.Sandbox.from_id(sandbox_id)
+p = sandbox.get_process(process_id)
+print(p.wait(), p.stdout.read())
+```
+
+```python Python (async)
+p = await sandbox.exec_async("sh", "-c", "sleep 5; echo finished")
+sandbox_id, process_id = sandbox.id, p.id
+
+# Later, anywhere:
+sandbox = await thunder.Sandbox.from_id_async(sandbox_id)
+p = await sandbox.get_process_async(process_id)
+print(await p.wait_async(), await p.stdout.read_async())
+```
+</CodeGroup>
+
+`p.id` is Thunder's exec ID, not a Linux PID. An unknown ID raises `NotFoundError`.
+
+## Retaining output
+
+By default, a finished process's output is removed once each captured stream has been read to the end. That happens 4 minutes after the last read, and output nobody reads to the end is removed an hour after the process ends.
+
+To read the output more than once, or long after the process ends, pass `retain=True`. The output is then kept until you call `cleanup()`, which waits for the process to end and removes it:
+
+<CodeGroup>
+```python Python
+p = sandbox.exec("sh", "-c", "echo report line", retain=True)
+p.wait()
+first = p.stdout.read()
+
+again = sandbox.get_process(p.id)
+assert again.stdout.read() == first
+
+p.cleanup()
+```
+
+```python Python (async)
+p = await sandbox.exec_async("sh", "-c", "echo report line", retain=True)
+await p.wait_async()
+first = await p.stdout.read_async()
+
+again = await sandbox.get_process_async(p.id)
+assert await again.stdout.read_async() == first
+
+await p.cleanup_async()
+```
+</CodeGroup>
+
+After `cleanup`, the `Process` object still has its exit code.
+
+## Terminals
+
+With `pty=True`, the process runs in a terminal, for programs that behave differently in one, such as editors, REPLs, and progress bars. The terminal is the process's stdin, and stdout carries all of its output; stderr is empty. `resize` changes the terminal's size and sends the process SIGWINCH.
+
+<CodeGroup>
+```python Python
+p = sandbox.exec("python3", "-i", "-q", pty=True, pty_rows=40, pty_cols=120)
+p.resize(50, 160)
+p.stdin.write("print(6 * 7)\n")
+p.stdin.write("exit()\n")
+p.stdin.drain()
+print(p.stdout.read())
+print("exit code:", p.wait())
+```
+
+```python Python (async)
+p = await sandbox.exec_async("python3", "-i", "-q", pty=True, pty_rows=40, pty_cols=120)
+await p.resize_async(50, 160)
+p.stdin.write("print(6 * 7)\n")
+p.stdin.write("exit()\n")
+await p.stdin.drain_async()
+print(await p.stdout.read_async())
+print("exit code:", await p.wait_async())
+```
+</CodeGroup>
+
+A terminal needs both streams captured and can't be combined with `retain`. A terminal process survives lost connections like any other.

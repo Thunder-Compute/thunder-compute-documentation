@@ -1,0 +1,104 @@
+---
+title: "Images"
+description: "Boot a sandbox from a registry image, a Dockerfile, or a snapshot."
+---
+
+## Supported base images
+
+A sandbox boots its image as a microVM, with the image's systemd as PID 1.
+
+| Base distribution | Supported |
+| --- | --- |
+| Debian, Ubuntu, Fedora, CentOS Stream, Rocky Linux, AlmaLinux, Arch Linux, openSUSE | Yes, including images built on them (`python:*`, `node:*`, `nvidia/cuda:*`) |
+| Alpine, distroless | Only in [timing-sensitive](/sandboxes/sandbox#timing-sensitive-sandboxes) sandboxes |
+| No `image` passed | Thunder's base image: Ubuntu 24.04 with Docker, no Python |
+
+## Registry images
+
+<CodeGroup>
+```python Python
+import thunder_sandbox as thunder
+
+public = thunder.Image.from_registry("python:3.12-slim")
+pinned = thunder.Image.from_registry("ghcr.io/acme/app@sha256:4f53cda1...")
+private = thunder.Image.from_registry(
+    "registry.example.com/team/app:2.1",
+    username="robot$ci",
+    password="<registry_token>",
+)
+
+sandbox = thunder.Sandbox.create(image=public, timeout_sec=300)
+```
+
+```python Python (async)
+import thunder_sandbox as thunder
+
+public = thunder.Image.from_registry("python:3.12-slim")
+pinned = thunder.Image.from_registry("ghcr.io/acme/app@sha256:4f53cda1...")
+private = thunder.Image.from_registry(
+    "registry.example.com/team/app:2.1",
+    username="robot$ci",
+    password="<registry_token>",
+)
+
+sandbox = await thunder.Sandbox.create_async(image=public, timeout_sec=300)
+```
+</CodeGroup>
+
+- Tags resolve to a digest on every `create`. Pin `@sha256:...` for identical sandboxes.
+- `username` and `password` are used only to pull this image.
+
+## Dockerfile builds
+
+<CodeGroup>
+```python Python
+image = thunder.Image.from_dockerfile(
+    "./env",  # directory containing the Dockerfile
+    registry_host="ghcr.io",  # optional: credentials for a private FROM image
+    registry_username="acme-bot",
+    registry_password=os.environ["GHCR_TOKEN"],
+)
+sandbox = thunder.Sandbox.create(image=image, timeout_sec=600)
+sandbox.wait_until_ready()  # raises SandboxFailedError if the build fails
+```
+
+```python Python (async)
+image = thunder.Image.from_dockerfile(
+    "./env",  # directory containing the Dockerfile
+    registry_host="ghcr.io",  # optional: credentials for a private FROM image
+    registry_username="acme-bot",
+    registry_password=os.environ["GHCR_TOKEN"],
+)
+sandbox = await thunder.Sandbox.create_async(image=image, timeout_sec=600)
+await sandbox.wait_until_ready_async()  # raises SandboxFailedError if the build fails
+```
+</CodeGroup>
+
+| Limit | Value |
+| --- | --- |
+| Build context | The directory, filtered by `.dockerignore` |
+| Context size | 5 GiB, 100,000 entries |
+| Context upload | 45 minutes, else `SandboxTimeoutError` |
+| Registry credentials | Sent only to `registry_host` |
+
+## Snapshot images
+
+<CodeGroup>
+```python Python
+image = thunder.Image.from_snapshot("snap-0123456789abcdef")  # ID or Snapshot
+sandbox = thunder.Sandbox.create(image=image, timeout_sec=900)
+```
+
+```python Python (async)
+image = thunder.Image.from_snapshot("snap-0123456789abcdef")  # ID or Snapshot
+sandbox = await thunder.Sandbox.create_async(image=image, timeout_sec=900)
+```
+</CodeGroup>
+
+See [Snapshots](/sandboxes/filesystem#snapshots).
+
+## Image caching
+
+- Images are built once per organization and reused across workspaces: registry images per digest, Dockerfiles per build-context contents.
+- The first sandbox from a new image is `BUILDING` until the build finishes. Concurrent creates share one build.
+- Built images are cached, but retention isn't guaranteed: an unused image may be removed and rebuilt on next use. To keep a filesystem, [snapshot](/sandboxes/filesystem#snapshots) it.

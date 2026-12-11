@@ -65,9 +65,14 @@
             "group": "Sandboxes",
             "pages": [
               "sandboxes/quickstart",
-              "sandboxes/python-sdk",
+              "sandboxes/images",
+              "sandboxes/sandbox",
+              "sandboxes/running-commands",
+              "sandboxes/network",
+              "sandboxes/filesystem",
               "sandboxes/harbor",
               "sandboxes/pricing",
+              "sandboxes/regions",
               "sandboxes/changelog"
             ]
           },
@@ -137,9 +142,14 @@
             "group": "Sandboxes",
             "pages": [
               "sandboxes/quickstart",
-              "sandboxes/python-sdk",
+              "sandboxes/images",
+              "sandboxes/sandbox",
+              "sandboxes/running-commands",
+              "sandboxes/network",
+              "sandboxes/filesystem",
               "sandboxes/harbor",
               "sandboxes/pricing",
+              "sandboxes/regions",
               "sandboxes/changelog"
             ]
           },
@@ -209,9 +219,14 @@
             "group": "Sandboxes",
             "pages": [
               "sandboxes/quickstart",
-              "sandboxes/python-sdk",
+              "sandboxes/images",
+              "sandboxes/sandbox",
+              "sandboxes/running-commands",
+              "sandboxes/network",
+              "sandboxes/filesystem",
               "sandboxes/harbor",
               "sandboxes/pricing",
+              "sandboxes/regions",
               "sandboxes/changelog"
             ]
           },
@@ -281,9 +296,14 @@
             "group": "Sandboxes",
             "pages": [
               "sandboxes/quickstart",
-              "sandboxes/python-sdk",
+              "sandboxes/images",
+              "sandboxes/sandbox",
+              "sandboxes/running-commands",
+              "sandboxes/network",
+              "sandboxes/filesystem",
               "sandboxes/harbor",
               "sandboxes/pricing",
+              "sandboxes/regions",
               "sandboxes/changelog"
             ]
           },
@@ -359,6 +379,14 @@
     "display": "header"
   },
   "redirects": [
+    {
+      "source": "/sandboxes/client",
+      "destination": "/sandboxes/quickstart"
+    },
+    {
+      "source": "/sandboxes/snapshots",
+      "destination": "/sandboxes/filesystem#snapshots"
+    },
     {
       "source": "/cli-reference",
       "destination": "/cli/operations/authentication"
