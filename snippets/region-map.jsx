@@ -4,7 +4,9 @@
 // ---------------------------------------------------------------------------
 // Pass the map geometry from /snippets/region-map-geo.jsx as `geo`: Mintlify snippets
 // can't import other snippets, so the page imports both.
-export const RegionMap = ({ view = "broad", geo: REGION_MAP_GEO }) => {
+// `disabled` lists views whose tab is shown but can't be selected: "area", "country".
+export const RegionMap = ({ geo: REGION_MAP_GEO, disabled = [] }) => {
+  const [view, setView] = useState("broad");
   // Mintlify keeps only a snippet's exports, so every helper lives inside the component,
   // built once per mount.
   const lib = useMemo(() => {
@@ -17,25 +19,14 @@ export const RegionMap = ({ view = "broad", geo: REGION_MAP_GEO }) => {
     // shape is the union of its entries' countries. Subdivisions are ignored for now.
     // The broadRegions / narrowAreaRegions / narrowCountryRegions lists decide which
     // regions each view lists.
-    //
-    // MOCK: set USE_MOCK to false once the endpoint is live.
     // ---------------------------------------------------------------------------
     const REGIONS_URL = "https://api.thundercompute.com:8443/sandbox-regions";
-    const USE_MOCK = true;
-    const MOCK_RESPONSE = {
-      regions: [
-        { broadRegion: "eu", country: "fi" },
-        { broadRegion: "eu", country: "nl" },
-        { broadRegion: "na", country: "ca", subdivision: "ab" },
-        { broadRegion: "na", country: "ca", subdivision: "on" },
-        { broadRegion: "na", country: "ca", subdivision: "qc" },
-        { broadRegion: "na", country: "us", subdivision: "ia" },
-        { broadRegion: "na", country: "us", subdivision: "mo" },
-      ],
-      broadRegions: ["eu", "na"],
-      narrowAreaRegions: [],
-      narrowCountryRegions: [],
-    };
+
+    // One request per page load, shared by every map on the page (one per tab).
+    const loadRegions = () =>
+      (window.__thunderSandboxRegions ??= fetch(REGIONS_URL, { headers: { Accept: "application/json" } })
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
+        .catch((err) => { window.__thunderSandboxRegions = null; throw err; }));
 
     const lower = (v) => (typeof v === "string" && v.trim() ? v.trim().toLowerCase() : null);
     const list = (v) => (Array.isArray(v) ? v.map(lower).filter(Boolean) : []);
@@ -198,18 +189,20 @@ export const RegionMap = ({ view = "broad", geo: REGION_MAP_GEO }) => {
         ocean: "#f3f5f8", land: "#dfe3e9", unlabeled: "#e9ecf0", ink: "#191919", ink2: "#666666",
         region: "#4476a8",
         panel: "rgba(11,11,11,0.10)", button: "#ffffff",
+        tab: "#181a1b", tabOff: "#a0a2a3", tabLine: "#e0e2e3",
       },
       dark: {
         ocean: "#101217", land: "#2b3038", unlabeled: "#23272e", ink: "#efefef", ink2: "#9c9c9c",
         region: "#95c5ea",
         panel: "rgba(255,255,255,0.10)", button: "#1b1e24",
+        tab: "#e0e2e3", tabOff: "#5c5f62", tabLine: "rgba(224,226,227,0.1)",
       },
     };
 
 
-    return { REGIONS_URL, USE_MOCK, MOCK_RESPONSE, buildRegions, memberName, covers, W, H, MAX_ZOOM, shape, shapePath, unlabeledPath, outlinePath, labelPoint, THEME };
+    return { loadRegions, buildRegions, memberName, covers, W, H, MAX_ZOOM, shape, shapePath, unlabeledPath, outlinePath, labelPoint, THEME };
   }, []);
-  const { REGIONS_URL, USE_MOCK, MOCK_RESPONSE, buildRegions, memberName, covers, W, H, MAX_ZOOM, shape, shapePath, unlabeledPath, outlinePath, labelPoint, THEME } = lib;
+  const { loadRegions, buildRegions, memberName, covers, W, H, MAX_ZOOM, shape, shapePath, unlabeledPath, outlinePath, labelPoint, THEME } = lib;
 
   const wrapRef = useRef(null);
   const svgRef = useRef(null);
@@ -238,14 +231,13 @@ export const RegionMap = ({ view = "broad", geo: REGION_MAP_GEO }) => {
     return () => ro.disconnect();
   }, []);
 
-  // Region data: the mock, or the endpoint fetched once this map is visible.
-  const [data, setData] = useState(USE_MOCK ? MOCK_RESPONSE : null);
+  // Region data: fetched from the endpoint once this map is visible.
+  const [data, setData] = useState(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (data || failed || width === 0) return;
     let live = true;
-    fetch(REGIONS_URL, { headers: { Accept: "application/json" } })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
+    loadRegions()
       .then((json) => live && setData(json))
       .catch(() => live && setFailed(true));
     return () => { live = false; };
@@ -368,8 +360,41 @@ export const RegionMap = ({ view = "broad", geo: REGION_MAP_GEO }) => {
     : r.kind === "area" ? [code(r.id), codes(r.parents), coverText(r)]
     : [code(r.id), coverText(r), codes(r.parents)];
 
+  // Tab strip styled like Mintlify's <Tabs>, which has no disabled state.
+  const TABS = [["broad", "Broad"], ["area", "Narrow: area"], ["country", "Narrow: country"]];
+  const tabStrip = (
+    <div role="tablist" className="not-prose" style={{ display: "flex", gap: 24, borderBottom: `1px solid ${c.tabLine}`, paddingBottom: 1, marginBottom: 8, overflowX: "auto" }}>
+      {TABS.map(([id, title]) => {
+        const off = disabled.includes(id);
+        const on = view === id;
+        return (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={on}
+            aria-disabled={off}
+            disabled={off}
+            title={off ? "Coming soon" : undefined}
+            onClick={() => { if (!off) { setView(id); setHover(null); } }}
+            style={{
+              font: "inherit", fontSize: 14, fontWeight: 600, lineHeight: "24px", whiteSpace: "nowrap",
+              background: "none", border: "none", borderBottom: `1px solid ${on ? c.region : "transparent"}`,
+              padding: "12px 0 10px", marginBottom: -1,
+              color: off ? c.tabOff : on ? c.region : c.tab,
+              cursor: off ? "not-allowed" : "pointer",
+            }}
+          >
+            {title}
+          </button>
+        );
+      })}
+    </div>
+  );
+
   return (
     <>
+    {tabStrip}
     <div ref={wrapRef} className="not-prose" style={{ position: "relative", margin: "16px 0 8px" }}>
       {width > 0 && (
         <>
@@ -462,12 +487,6 @@ export const RegionMap = ({ view = "broad", geo: REGION_MAP_GEO }) => {
           {failed && (
             <div style={{ position: "absolute", left: 0, right: 0, top: "40%", textAlign: "center", fontSize: 14, color: c.ink2, pointerEvents: "none" }}>
               Couldn't load region locations.
-            </div>
-          )}
-
-          {USE_MOCK && (
-            <div style={{ position: "absolute", top: 10, left: 10, padding: "2px 8px", borderRadius: 6, fontSize: 12, fontWeight: 600, background: "#fbb315", color: "#0b0b0b" }}>
-              Mock data
             </div>
           )}
 

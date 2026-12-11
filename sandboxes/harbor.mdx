@@ -4,10 +4,12 @@ sidebarTitle: "Harbor"
 description: "Run Harbor evaluations on Thunder sandboxes."
 ---
 
-Install Thunder's [Harbor fork](https://github.com/Thunder-Compute/harbor), after setting up your API token in the [quickstart](/sandboxes/quickstart):
+[Harbor](https://www.harborframework.com) is a widely used framework for evaluating and training AI agents, and Thunder is one of its built-in sandbox providers.
+
+Install [Harbor](https://github.com/harbor-framework/harbor) with the `thunder` extra, after setting up your API token in the [quickstart](/sandboxes/quickstart). Thunder support isn't in a PyPI release of Harbor yet, so install from GitHub:
 
 ```bash
-uv tool install "harbor[thunder] @ git+https://github.com/Thunder-Compute/harbor.git"
+uv tool install "harbor[thunder] @ git+https://github.com/harbor-framework/harbor.git"
 ```
 
 Pass `--env thunder` to any run:
@@ -20,22 +22,25 @@ harbor run -d terminal-bench@2.0 -a claude-code -m <model> --env thunder --n-con
 
 Pass with `--ek key=value`:
 
-| Option | Description |
-| --- | --- |
-| `gpu_type` | Override the task's GPU type. |
-| `vm_cpus`, `vm_memory_mb`, `vm_storage_mb` | Size the sandbox directly, independent of task limits. |
-| `timing_sensitive` | Run in timing-sensitive sandboxes. Default `false`. |
-| `queue` | Wait in Thunder's queue for capacity instead of failing. Default `false`. |
-| `workspace` | Workspace name or `ws-` ID. Default: `TNR_WORKSPACE`, else `main`. |
-| `region` | Where sandboxes may run: a [region](/sandboxes/regions) such as `na` or `eu`, or a list of them, such as `--ek 'region=["na","eu"]'`. Default: any region. |
-| `sandbox_name` | Name for the sandbox Harbor creates. Default: the trial's session ID. |
-| `sandbox_timeout_sec` | Sandbox lifetime. Default: none. |
-| `startup_timeout_sec`, `termination_timeout_sec` | How long to wait for a sandbox to start or stop. |
-| `docker_ready_timeout_sec`, `compose_up_timeout_sec` | How long to wait for Docker and for `docker compose up` in a Compose task. |
-| `network_policy_timeout_sec` | How long to wait for a policy change to take effect. |
-| `provision_attempts`, `retry_max_wait_sec` | Retries when creating a sandbox fails transiently. |
-| `sandbox_id`, `existing_sandbox_name` | Run in an existing sandbox. Harbor won't terminate it. |
-| `registry_username`, `registry_password`, `registry_server` | Private registry credentials for the task image. |
+| Option | Default | Description |
+| --- | --- | --- |
+| `gpu_type` | The task's `gpu_types` | Thunder GPU type for the sandbox. |
+| `vm_cpus`, `vm_memory_mb`, `vm_storage_mb` | The task's resources | Size the sandbox directly, independent of task limits. |
+| `timing_sensitive` | `false` | Run in [timing-sensitive](/sandboxes/sandbox#timing-sensitive-sandboxes) sandboxes. |
+| `cohort` | None | Run every sandbox created with this name on the same hardware, so their timings can be compared. Implies `timing_sensitive=true`. |
+| `queue` | `false` | Wait in Thunder's queue for capacity instead of failing. |
+| `workspace` | `TNR_WORKSPACE`, else `main` | Workspace name or `ws-` ID. |
+| `region` | Any region | Where sandboxes may run: a [region](/sandboxes/regions) such as `na` or `eu`, or a list of them, such as `--ek 'region=["na","eu"]'`. |
+| `sandbox_name` | The trial's session ID | Name for the sandbox Harbor creates. |
+| `sandbox_timeout_sec` | None | Sandbox lifetime in seconds. |
+| `startup_timeout_sec`, `termination_timeout_sec` | `300` | How long to wait for a sandbox to start or stop. |
+| `docker_ready_timeout_sec` | `300` | How long to wait for Docker in a Compose task. |
+| `compose_up_timeout_sec` | `600` | How long to wait for `docker compose up` in a Compose task. |
+| `network_policy_timeout_sec` | `120` | How long to wait for a policy change to take effect. |
+| `provision_attempts` | `3` | Attempts to create a sandbox, including the first. |
+| `retry_max_wait_sec` | `60` | Longest wait between attempts. |
+| `sandbox_id`, `existing_sandbox_name` | None | Run in an existing sandbox. Harbor won't terminate it. |
+| `registry_username`, `registry_server` | None; the server defaults to the image's registry | Private registry credentials for the task image. The password is read from `THUNDER_REGISTRY_PASSWORD`, never from kwargs, which Harbor saves in job configs. |
 
 ## Supported features
 
@@ -46,8 +51,11 @@ Pass with `--ek key=value`:
 - **Resource sizing**: from the task's `cpus`, `memory_mb`, and `storage_mb`. Minimum 4 vCPUs (even), 16 GiB memory, 18 GiB storage.
 - **Hard resource limits**: enforced by default, via Docker Compose inside the sandbox. `--cpus request` / `--memory request` treat them as requests instead.
 - **Timing-sensitive tasks**: `--ek timing_sensitive=true`, with `--cpus request --memory request`. No Compose tasks.
-- **Streaming**: `--stream` syncs Claude Code and Codex trajectories live, and the Harbor viewer's browser VS Code works. Not for Compose tasks.
+- **Cohorts**: `--ek cohort=<name>` runs a job's sandboxes on the same hardware, so their timings can be compared.
+- **Streaming**: `--stream` syncs Claude Code, Codex, and fx trajectories live, and the Harbor viewer's browser VS Code works. Not for Compose tasks.
+- **Workspace recording**: `--record` records the agent's file changes for later replay. Not for Compose tasks.
+- **Interactive shell**: `harbor task start-env -p <task-dir> --env thunder` opens a shell in a sandbox running the task.
 - **Existing sandboxes**: `sandbox_id` or `existing_sandbox_name`.
-- **Private registries**: `registry_*` kwargs.
+- **Private registries**: `registry_username` and `registry_server`, with `THUNDER_REGISTRY_PASSWORD`.
 - **Queueing and regions**: `queue` and `region` kwargs.
 - **Keeping sandboxes**: `--no-delete`. They bill until terminated, so set `sandbox_timeout_sec`.

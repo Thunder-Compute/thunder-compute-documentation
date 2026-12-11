@@ -9,8 +9,17 @@ thunder-sandbox SDK releases, newest first. Entries marked **Breaking** may need
 To stay on a known version, pin the SDK. Pinning keeps the SDK's own behavior; an entry that says it is a platform change applies whichever SDK you use.
 
 ```bash
-pip install "thunder-sandbox==1.0.0"
+pip install "thunder-sandbox==1.0.1"
 ```
+
+<Update label="December 10, 2026" description="SDK 1.0.1" tags={["SDK"]}>
+  **Cohorts for comparable hardware, and regions from the API**
+
+  - `Sandbox.create(cohort=...)` groups [timing-sensitive](/sandboxes/sandbox#timing-sensitive-sandboxes) sandboxes onto the same hardware: every live sandbox in a cohort runs on the same CPU and GPU models, configured alike. A cohort's sandboxes are always timing-sensitive, so they need an `image`. `sandbox.cohort` and `sandbox.hardware_group` read them back.
+  - `Client.get_regions()` returns the regions with capacity now, as a `Regions` with `broad`, `narrow_area`, and `narrow_country`. See [Regions](/sandboxes/regions).
+  - The API, not the SDK, now checks `region=`: it refuses a region that is unknown or has no capacity.
+  - `sandbox.get_price_per_second()` reads the broad regions from `get_regions` instead of a fixed list.
+</Update>
 
 <Update label="December 9, 2026" description="SDK 1.0.0" tags={["SDK", "Breaking"]}>
   **A restructured SDK.** Sandboxes created with 1.0 boot their image as a VM with its own systemd, unless they are timing-sensitive. Every method that does I/O has a blocking form and an `_async` form, and the docs show both: start with the [quickstart](/sandboxes/quickstart).

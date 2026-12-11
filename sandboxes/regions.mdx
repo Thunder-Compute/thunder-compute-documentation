@@ -13,23 +13,13 @@ import { REGION_MAP_GEO } from "/snippets/region-map-geo.jsx";
 | --- | --- |
 | No region | 1× |
 | At least one broad region | 1.15× |
-| Only narrow regions | 1.75× |
+| Only narrow regions | Coming soon |
 
 - Stacks with the [timing-sensitive](/sandboxes/sandbox#timing-sensitive-sandboxes) multiplier (1.5×): a timing-sensitive sandbox in `"eu"` costs 1.5 × 1.15 = 1.725× the base price.
 
 ## Available regions
 
-<Tabs>
-  <Tab title="Broad">
-    <RegionMap view="broad" geo={REGION_MAP_GEO} />
-  </Tab>
-  <Tab title="Narrow: area">
-    <RegionMap view="area" geo={REGION_MAP_GEO} />
-  </Tab>
-  <Tab title="Narrow: country">
-    <RegionMap view="country" geo={REGION_MAP_GEO} />
-  </Tab>
-</Tabs>
+<RegionMap geo={REGION_MAP_GEO} disabled={["area", "country"]} />
 
 ### Region definitions
 
