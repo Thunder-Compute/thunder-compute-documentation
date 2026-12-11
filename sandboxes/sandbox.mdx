@@ -61,7 +61,7 @@ await sandbox.terminate_async()
 | `cpu`, `memory_gib`, `storage_gib` | `4`, `32`, `50` | Whole vCPUs, GiB of memory, GiB of disk. |
 | `gpu_type`, `gpu_count` | `GPUType.NONE`, `0` | GPUs. A GPU type needs a count of 1, 2, 4, or 8. |
 | `timing_sensitive` | `False` | Run on [dedicated hardware](#timing-sensitive-sandboxes). |
-| `cohort` | None | A name that groups [timing-sensitive](#timing-sensitive-sandboxes) sandboxes onto the same hardware. Implies `timing_sensitive=True`. New in v1.0.1. |
+| `cohort` | None | A name that groups sandboxes onto the same hardware, so their timings can be compared. Works with or without [`timing_sensitive`](#timing-sensitive-sandboxes). New in v1.0.1; before v1.0.2 it implied `timing_sensitive=True`. |
 | `queue` | `False` | [Wait for capacity](#queueing) instead of failing. |
 | `region` | Any region | [Where the sandbox may run](/sandboxes/regions): one region, such as `"na"` or `"eu"`, or a list of them. |
 | `block_network`, `outbound_cidr_allowlist`, `outbound_domain_allowlist` | Open | The [outbound network policy](/sandboxes/network). |
@@ -256,7 +256,7 @@ What differs from a regular sandbox:
 - It can't run Docker, so no Docker Compose either.
 - Every resource is billed at 1.5 times the standard [sandbox rates](https://www.thundercompute.com/pricing#sandboxes).
 
-To compare timings across sandboxes, pass the same `cohort` to each: every live sandbox in a cohort runs on the same CPU and GPU models, configured alike (new in v1.0.1).
+To compare timings across sandboxes, pass the same `cohort` to each: every live sandbox in a cohort runs on the same CPU and GPU models, configured alike (new in v1.0.1). A cohort can hold timing-sensitive and regular sandboxes alike (since v1.0.2).
 
 Commands, files, network policies, tunnels, SSH, lifetimes, and queueing work the same in both. `sandbox.info.timing_sensitive` says which kind a sandbox is.
 
