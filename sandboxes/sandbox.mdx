@@ -226,7 +226,7 @@ A queued sandbox can wait for a long time, so wait for it with `timeout_sec=None
 
 ## Timing-sensitive sandboxes
 
-A regular sandbox is a microVM with virtualized GPUs. With `timing_sensitive=True`, the image runs as a gVisor container on dedicated hardware with its GPUs passed through, so kernel timings match bare metal from run to run. Use it to benchmark GPU code at the level of individual CUDA calls. Most workloads don't need it.
+A regular sandbox is a GPU-enabled microVM. With `timing_sensitive=True`, the image runs as a gVisor container on dedicated hardware with whole GPUs passed through, so kernel timings match bare metal from run to run. Use it to benchmark GPU code at the level of individual CUDA calls. Most workloads don't need it.
 
 <CodeGroup>
 ```python Python
