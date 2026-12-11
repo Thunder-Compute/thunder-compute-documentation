@@ -9,8 +9,12 @@ thunder-sandbox SDK releases, newest first. Entries marked **Breaking** may need
 To stay on a known version, pin the SDK. Pinning keeps the SDK's own behavior; an entry that says it is a platform change applies whichever SDK you use.
 
 ```bash
-pip install "thunder-sandbox==1.0.1"
+pip install "thunder-sandbox==1.0.2"
 ```
+
+<Update label="December 11, 2026" description="SDK 1.0.2" tags={["SDK"]}>
+  - A cohort no longer makes its sandboxes timing-sensitive. `Sandbox.create(cohort=...)` runs regular VM sandboxes and [timing-sensitive](/sandboxes/sandbox#timing-sensitive-sandboxes) sandboxes alike on the cohort's hardware, and a cohort without `timing_sensitive=True` no longer needs an `image`. To keep 1.0.1's behavior, pass `timing_sensitive=True` with the `cohort`.
+</Update>
 
 <Update label="December 10, 2026" description="SDK 1.0.1" tags={["SDK"]}>
   **Cohorts for comparable hardware, and regions from the API**

@@ -27,7 +27,7 @@ Pass with `--ek key=value`:
 | `gpu_type` | The task's `gpu_types` | Thunder GPU type for the sandbox. |
 | `vm_cpus`, `vm_memory_mb`, `vm_storage_mb` | The task's resources | Size the sandbox directly, independent of task limits. |
 | `timing_sensitive` | `false` | Run in [timing-sensitive](/sandboxes/sandbox#timing-sensitive-sandboxes) sandboxes. |
-| `cohort` | None | Run every sandbox created with this name on the same hardware, so their timings can be compared. Implies `timing_sensitive=true`. |
+| `cohort` | None | Run every sandbox created with this name on the same hardware, so their timings can be compared. Works with or without `timing_sensitive`, and for Compose tasks. |
 | `queue` | `false` | Wait in Thunder's queue for capacity instead of failing. |
 | `workspace` | `TNR_WORKSPACE`, else `main` | Workspace name or `ws-` ID. |
 | `region` | Any region | Where sandboxes may run: a [region](/sandboxes/regions) such as `na` or `eu`, or a list of them, such as `--ek 'region=["na","eu"]'`. |
@@ -40,7 +40,10 @@ Pass with `--ek key=value`:
 | `provision_attempts` | `3` | Attempts to create a sandbox, including the first. |
 | `retry_max_wait_sec` | `60` | Longest wait between attempts. |
 | `sandbox_id`, `existing_sandbox_name` | None | Run in an existing sandbox. Harbor won't terminate it. |
-| `registry_username`, `registry_server` | None; the server defaults to the image's registry | Private registry credentials for the task image. The password is read from `THUNDER_REGISTRY_PASSWORD`, never from kwargs, which Harbor saves in job configs. |
+| `snapshot_id` | None | Start the sandbox from a [snapshot](/sandboxes/filesystem#snapshots). Not with `sandbox_id` or `existing_sandbox_name`, nor with a regular task's `docker_image` or Dockerfile. A Compose task runs its services in the restored sandbox. |
+| `entrypoint`, `cmd`, `workdir` | The image's | Override the sandbox image's `ENTRYPOINT`, `CMD`, and `WORKDIR`, as `docker run` does. `[]` clears `entrypoint` or `cmd`. Pass lists as JSON, such as `--ek 'cmd=["sleep","infinity"]'`. |
+| `restart` | `no` | Whether the image's command runs again: `no`, `to_exit` (again after an interruption, until it exits on its own), or `always`. |
+| `registry_credentials` | None | Logins for private registries: a list of `server`, `username` and `password`, one per registry. The password must be a `${ENV_VAR}` reference to a variable on the machine running Harbor, so job configs never hold it. See [private registries](#private-registries). |
 
 ## Supported features
 
@@ -49,13 +52,33 @@ Pass with `--ek key=value`:
 - **GPU tasks**: the task's `gpus` and `gpu_types` (`H100`, `A100XL`, `A100`, `A6000`, `L40`), or `gpu_type`. Names are normalized, so `A100-80GB` and `a100_80gb` both mean `A100XL`.
 - **Network policies**: `no-network`, `allowlist`, and `public`, per phase and per step, plus `--allow-agent-host`. Switched live between agent and verifier. Allowlists match domains over TLS only.
 - **Resource sizing**: from the task's `cpus`, `memory_mb`, and `storage_mb`. Minimum 4 vCPUs (even), 16 GiB memory, 18 GiB storage.
-- **Hard resource limits**: enforced by default, via Docker Compose inside the sandbox. `--cpus request` / `--memory request` treat them as requests instead.
-- **Timing-sensitive tasks**: `--ek timing_sensitive=true`, with `--cpus request --memory request`. No Compose tasks.
-- **Cohorts**: `--ek cohort=<name>` runs a job's sandboxes on the same hardware, so their timings can be compared.
+- **Resource limits**: a regular task gets the whole sandbox, sized from its resources or the `vm_*` kwargs. Compose tasks enforce limits with Docker Compose inside the sandbox; `--cpus request` / `--memory request` treat them as requests instead.
+- **Timing-sensitive tasks**: `--ek timing_sensitive=true`. No Compose tasks.
+- **Cohorts**: `--ek cohort=<name>` runs a job's sandboxes on the same hardware, so their timings can be compared, whether or not they're timing-sensitive.
 - **Streaming**: `--stream` syncs Claude Code, Codex, and fx trajectories live, and the Harbor viewer's browser VS Code works. Not for Compose tasks.
 - **Workspace recording**: `--record` records the agent's file changes for later replay. Not for Compose tasks.
 - **Interactive shell**: `harbor task start-env -p <task-dir> --env thunder` opens a shell in a sandbox running the task.
 - **Existing sandboxes**: `sandbox_id` or `existing_sandbox_name`.
-- **Private registries**: `registry_username` and `registry_server`, with `THUNDER_REGISTRY_PASSWORD`.
+- **Private registries**: `registry_credentials`, for a task's `docker_image`, a Dockerfile's base image, and Compose builds and pulls.
+- **Snapshots**: `snapshot_id` starts a task from a sandbox snapshot.
 - **Queueing and regions**: `queue` and `region` kwargs.
 - **Keeping sandboxes**: `--no-delete`. They bill until terminated, so set `sandbox_timeout_sec`.
+
+## Private registries
+
+To pull images from private registries, pass `registry_credentials`: a list of logins, each with the registry's `server`, a `username`, and a `password`. Single-quote the value so your shell keeps the `${...}` reference for Harbor to resolve:
+
+```bash
+export GHCR_TOKEN=<token>
+harbor run -p <task-dir> --env thunder \
+  --ek 'registry_credentials=[{"server":"ghcr.io","username":"<user>","password":"${GHCR_TOKEN}"}]'
+```
+
+`server` is a registry host such as `ghcr.io`, without a path; use `docker.io` for Docker Hub. The username can be a literal or a `${ENV_VAR}` reference. Harbor reads the variables only when a build or pull needs them, and fails before it creates a sandbox, or runs anything in an existing one, if one is unset or empty.
+
+Regular tasks take at most one login:
+
+- **`docker_image`**: Harbor uses the login when its `server` is the image's registry: the host in its name, or Docker Hub for names without one. This works in VM and timing-sensitive sandboxes.
+- **Dockerfile**: the login is offered to that registry when Thunder builds the image, for a private `FROM` image. This includes `--force-build`. The login isn't part of the image's cache key.
+
+Compose tasks take one login per registry. Harbor writes them to a temporary Docker config for `docker compose build` and the image pulls, and deletes it before the task starts and before the task's network policy applies.
