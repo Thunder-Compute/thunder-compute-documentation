@@ -14,16 +14,11 @@
         "version": "MCP Server",
         "groups": [
           {
-            "group": "Getting Started",
+            "group": "Instances",
             "pages": [
               "mcp-server/quickstart",
               "technical-specs",
-              "compatibility"
-            ]
-          },
-          {
-            "group": "Operations",
-            "pages": [
+              "compatibility",
               "mcp-server/operations/authentication",
               "mcp-server/operations/creating-instances",
               "mcp-server/operations/connecting-to-instances",
@@ -34,6 +29,21 @@
               "mcp-server/operations/snapshots",
               "mcp-server/operations/deleting-instances",
               "mcp-server/operations/ssh"
+            ]
+          },
+          {
+            "group": "Sandboxes",
+            "pages": [
+              "sandboxes/quickstart",
+              "sandboxes/images",
+              "sandboxes/sandbox",
+              "sandboxes/running-commands",
+              "sandboxes/network",
+              "sandboxes/filesystem",
+              "sandboxes/harbor",
+              "sandboxes/pricing",
+              "sandboxes/regions",
+              "sandboxes/changelog"
             ]
           },
           {
@@ -62,6 +72,42 @@
             ]
           },
           {
+            "group": "Reference",
+            "pages": [
+              "troubleshooting",
+              "billing",
+              "quotas",
+              "restrictions"
+            ]
+          },
+          {
+            "group": "API Reference",
+            "openapi": "https://api.thundercompute.com:8443/openapi.json"
+          }
+        ]
+      },
+      {
+        "version": "VS Code extension",
+        "groups": [
+          {
+            "group": "Instances",
+            "pages": [
+              "vscode/quickstart",
+              "technical-specs",
+              "compatibility",
+              "vscode/operations/authentication",
+              "vscode/operations/creating-instances",
+              "vscode/operations/connecting-to-instances",
+              "vscode/operations/monitoring-instances",
+              "vscode/operations/file-transfers",
+              "vscode/operations/port-forwarding",
+              "vscode/operations/modifying-instances",
+              "vscode/operations/snapshots",
+              "vscode/operations/deleting-instances",
+              "vscode/operations/ssh"
+            ]
+          },
+          {
             "group": "Sandboxes",
             "pages": [
               "sandboxes/quickstart",
@@ -74,42 +120,6 @@
               "sandboxes/pricing",
               "sandboxes/regions",
               "sandboxes/changelog"
-            ]
-          },
-          {
-            "group": "Reference",
-            "pages": ["troubleshooting", "billing", "quotas", "restrictions"]
-          },
-          {
-            "group": "API Reference",
-            "openapi": "https://api.thundercompute.com:8443/openapi.json"
-          }
-        ]
-      },
-      {
-        "version": "VS Code extension",
-        "groups": [
-          {
-            "group": "Getting Started",
-            "pages": [
-              "vscode/quickstart",
-              "technical-specs",
-              "compatibility"
-            ]
-          },
-          {
-            "group": "Operations",
-            "pages": [
-              "vscode/operations/authentication",
-              "vscode/operations/creating-instances",
-              "vscode/operations/connecting-to-instances",
-              "vscode/operations/monitoring-instances",
-              "vscode/operations/file-transfers",
-              "vscode/operations/port-forwarding",
-              "vscode/operations/modifying-instances",
-              "vscode/operations/snapshots",
-              "vscode/operations/deleting-instances",
-              "vscode/operations/ssh"
             ]
           },
           {
@@ -139,23 +149,13 @@
             ]
           },
           {
-            "group": "Sandboxes",
-            "pages": [
-              "sandboxes/quickstart",
-              "sandboxes/images",
-              "sandboxes/sandbox",
-              "sandboxes/running-commands",
-              "sandboxes/network",
-              "sandboxes/filesystem",
-              "sandboxes/harbor",
-              "sandboxes/pricing",
-              "sandboxes/regions",
-              "sandboxes/changelog"
-            ]
-          },
-          {
             "group": "Reference",
-            "pages": ["troubleshooting", "billing", "quotas", "restrictions"]
+            "pages": [
+              "troubleshooting",
+              "billing",
+              "quotas",
+              "restrictions"
+            ]
           },
           {
             "group": "API Reference",
@@ -167,16 +167,11 @@
         "version": "CLI",
         "groups": [
           {
-            "group": "Getting Started",
+            "group": "Instances",
             "pages": [
               "cli/quickstart",
               "technical-specs",
-              "compatibility"
-            ]
-          },
-          {
-            "group": "Operations",
-            "pages": [
+              "compatibility",
               "cli/operations/authentication",
               "cli/operations/creating-instances",
               "cli/operations/connecting-to-instances",
@@ -190,6 +185,21 @@
             ]
           },
           {
+            "group": "Sandboxes",
+            "pages": [
+              "sandboxes/quickstart",
+              "sandboxes/images",
+              "sandboxes/sandbox",
+              "sandboxes/running-commands",
+              "sandboxes/network",
+              "sandboxes/filesystem",
+              "sandboxes/harbor",
+              "sandboxes/pricing",
+              "sandboxes/regions",
+              "sandboxes/changelog"
+            ]
+          },
+          {
             "group": "Guides",
             "pages": [
               "guides/running-jupyter-notebooks-on-thunder-compute",
@@ -208,7 +218,6 @@
                   "guides/deepseek-r1-running-locally-on-thunder-compute"
                 ]
               },
-
               "guides/referral-program",
               "guides/data-processing-addendum",
               "guides/weights-and-biases",
@@ -216,23 +225,13 @@
             ]
           },
           {
-            "group": "Sandboxes",
-            "pages": [
-              "sandboxes/quickstart",
-              "sandboxes/images",
-              "sandboxes/sandbox",
-              "sandboxes/running-commands",
-              "sandboxes/network",
-              "sandboxes/filesystem",
-              "sandboxes/harbor",
-              "sandboxes/pricing",
-              "sandboxes/regions",
-              "sandboxes/changelog"
-            ]
-          },
-          {
             "group": "Reference",
-            "pages": ["troubleshooting", "billing", "quotas", "restrictions"]
+            "pages": [
+              "troubleshooting",
+              "billing",
+              "quotas",
+              "restrictions"
+            ]
           },
           {
             "group": "API Reference",
@@ -244,16 +243,11 @@
         "version": "Console",
         "groups": [
           {
-            "group": "Getting Started",
+            "group": "Instances",
             "pages": [
               "console/quickstart",
               "technical-specs",
-              "compatibility"
-            ]
-          },
-          {
-            "group": "Operations",
-            "pages": [
+              "compatibility",
               "console/operations/authentication",
               "console/operations/creating-instances",
               "console/operations/connecting-to-instances",
@@ -267,6 +261,21 @@
             ]
           },
           {
+            "group": "Sandboxes",
+            "pages": [
+              "sandboxes/quickstart",
+              "sandboxes/images",
+              "sandboxes/sandbox",
+              "sandboxes/running-commands",
+              "sandboxes/network",
+              "sandboxes/filesystem",
+              "sandboxes/harbor",
+              "sandboxes/pricing",
+              "sandboxes/regions",
+              "sandboxes/changelog"
+            ]
+          },
+          {
             "group": "Guides",
             "pages": [
               "guides/running-jupyter-notebooks-on-thunder-compute",
@@ -285,7 +294,6 @@
                   "guides/deepseek-r1-running-locally-on-thunder-compute"
                 ]
               },
-
               "guides/referral-program",
               "guides/data-processing-addendum",
               "guides/weights-and-biases",
@@ -293,23 +301,13 @@
             ]
           },
           {
-            "group": "Sandboxes",
-            "pages": [
-              "sandboxes/quickstart",
-              "sandboxes/images",
-              "sandboxes/sandbox",
-              "sandboxes/running-commands",
-              "sandboxes/network",
-              "sandboxes/filesystem",
-              "sandboxes/harbor",
-              "sandboxes/pricing",
-              "sandboxes/regions",
-              "sandboxes/changelog"
-            ]
-          },
-          {
             "group": "Reference",
-            "pages": ["troubleshooting", "billing", "quotas", "restrictions"]
+            "pages": [
+              "troubleshooting",
+              "billing",
+              "quotas",
+              "restrictions"
+            ]
           },
           {
             "group": "API Reference",
