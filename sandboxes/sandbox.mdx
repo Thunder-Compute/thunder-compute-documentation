@@ -130,8 +130,6 @@ The snapshot includes `cpu`, `memory`, `disk`, and `network`. Each is `None` if 
 
 Counters such as `cpu.usage_sec` and `network.rx_bytes` accumulate since boot. To calculate a rate, take two snapshots with the same `boot_id` and divide the change in the counter by the elapsed time in `sampled_at_sec`.
 
-Both methods raise `UnsupportedFeatureError` if the SDK connects over SSH or the server doesn't support metrics.
-
 ## Lifetime
 
 A sandbox runs until you call `terminate()` or its `timeout_sec` runs out, whichever comes first. The lifetime counts from when the sandbox becomes ready, so time spent starting or in the queue doesn't use it up. Thunder enforces it, so it holds even if your process crashes. Leave it set unless something else will reliably terminate the sandbox. `sandbox.info.expires_at` says when it ends.
