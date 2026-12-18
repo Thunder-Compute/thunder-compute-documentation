@@ -61,7 +61,7 @@ await sandbox.terminate_async()
 | `cpu`, `memory_gib`, `storage_gib` | `4`, `32`, `50` | Whole vCPUs, GiB of memory, GiB of disk. |
 | `gpu_type`, `gpu_count` | `GPUType.NONE`, `0` | GPUs. A GPU type needs a count of 1, 2, 4, or 8. |
 | `timing_sensitive` | `False` | Run on [dedicated hardware](#timing-sensitive-sandboxes). |
-| `cohort` | None | A name that groups sandboxes onto the same hardware, so their timings can be compared. Works with or without [`timing_sensitive`](#timing-sensitive-sandboxes). New in v1.0.1; before v1.0.2 it implied `timing_sensitive=True`. |
+| `cohort` | None | A [cohort name](#cohorts) for placing sandboxes on matching hardware. A 1.15× price multiplier applies. |
 | `queue` | `False` | [Wait for capacity](#queueing) instead of failing. |
 | `region` | Any region | [Where the sandbox may run](/sandboxes/regions): one region, such as `"na"` or `"eu"`, or a list of them. |
 | `block_network`, `outbound_cidr_allowlist`, `outbound_domain_allowlist` | Open | The [outbound network policy](/sandboxes/network). |
@@ -103,6 +103,34 @@ print(f"${await sandbox.get_price_per_second_async() * 3600:.2f}/hour")
 await sandbox.terminate_async()
 ```
 </CodeGroup>
+
+## Resource metrics
+
+Call `sandbox.get_metrics()` or `await sandbox.get_metrics_async()` to read a fresh `SandboxMetrics` snapshot. Both methods wait for the sandbox to start.
+
+<CodeGroup>
+```python Python
+metrics = sandbox.get_metrics()
+if metrics.memory is not None:
+    print(f"Memory used: {metrics.memory.used_bytes / 1024**3:.2f} GiB")
+for gpu in metrics.gpus:
+    print(f"GPU {gpu.index}: {gpu.utilization_percent}% busy")
+```
+
+```python Python (async)
+metrics = await sandbox.get_metrics_async()
+if metrics.memory is not None:
+    print(f"Memory used: {metrics.memory.used_bytes / 1024**3:.2f} GiB")
+for gpu in metrics.gpus:
+    print(f"GPU {gpu.index}: {gpu.utilization_percent}% busy")
+```
+</CodeGroup>
+
+The snapshot includes `cpu`, `memory`, `disk`, and `network`. Each is `None` if unavailable. The `gpus` tuple is empty when there are no GPU readings.
+
+Counters such as `cpu.usage_sec` and `network.rx_bytes` accumulate since boot. To calculate a rate, take two snapshots with the same `boot_id` and divide the change in the counter by the elapsed time in `sampled_at_sec`.
+
+Both methods raise `UnsupportedFeatureError` if the SDK connects over SSH or the server doesn't support metrics.
 
 ## Lifetime
 
@@ -256,9 +284,11 @@ What differs from a regular sandbox:
 - It can't run Docker, so no Docker Compose either.
 - Every resource is billed at 1.5 times the standard [sandbox rates](https://www.thundercompute.com/pricing#sandboxes).
 
-To compare timings across sandboxes, pass the same `cohort` to each: every live sandbox in a cohort runs on the same CPU and GPU models, configured alike (new in v1.0.1). A cohort can hold timing-sensitive and regular sandboxes alike (since v1.0.2).
-
 Commands, files, network policies, tunnels, SSH, lifetimes, and queueing work the same in both. `sandbox.info.timing_sensitive` says which kind a sandbox is.
+
+## Cohorts
+
+Pass the same `cohort` name to `Sandbox.create` for each sandbox you want to compare. To reduce noise in timing measurements, Thunder places all sandboxes in the cohort on hardware with matching CPU and GPU models and configurations. A **1.15×** price multiplier applies to each sandbox in the cohort.
 
 ## Connecting with SSH
 
