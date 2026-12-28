@@ -59,7 +59,7 @@ await sandbox.terminate_async()
 | `env` | None | Environment variables, on top of the image's `ENV`, for the image's command and every `exec`. |
 | `timeout_sec` | `300` | The sandbox's lifetime, in whole seconds. `None` for no limit. |
 | `cpu`, `memory_gib`, `storage_gib` | `4`, `32`, `50` | Whole vCPUs, GiB of memory, GiB of disk. |
-| `gpu_type`, `gpu_count` | `GPUType.NONE`, `0` | GPUs. A GPU type needs a count of 1, 2, 4, or 8. An 8-GPU sandbox bills every resource at 1.5x the standard [sandbox rates](https://www.thundercompute.com/pricing#sandboxes). |
+| `gpu_type`, `gpu_count` | `GPUType.NONE`, `0` | GPUs. A GPU type needs a count of 1, 2, 4, or 8. An 8-GPU sandbox bills every resource at 1.5× the [sandbox rates](https://www.thundercompute.com/pricing#sandboxes). |
 | `timing_sensitive` | `False` | Run on [dedicated hardware](#timing-sensitive-sandboxes). |
 | `cohort` | None | A name that groups sandboxes onto the same hardware, so their timings can be compared. Works with or without [`timing_sensitive`](#timing-sensitive-sandboxes). New in v1.0.1; before v1.0.2 it implied `timing_sensitive=True`. |
 | `queue` | `False` | [Wait for capacity](#queueing) instead of failing. |
